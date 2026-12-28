@@ -73,18 +73,23 @@
 
   function setText(form, name, val, font, forceUpdate) {
     try {
+      const { PDFName } = global.PDFLib;
       const tf = form.getTextField(name);
+      const origDA = tf.acroField.dict.get(PDFName.of("DA"));
       const s = val == null ? "" : String(val);
       tf.setText(s);
       if (s.trim() || forceUpdate) {
         tf.updateAppearances(font);
+        if (origDA) tf.acroField.dict.set(PDFName.of("DA"), origDA);
       }
     } catch (_e) {}
   }
 
   function setCombo(form, name, val, font, forceUpdate) {
     try {
+      const { PDFName } = global.PDFLib;
       const dd = form.getDropdown(name);
+      const origDA = dd.acroField.dict.get(PDFName.of("DA"));
       const s = val == null ? "" : String(val);
       const trimmed = s.trim();
       const opts = dd.getOptions();
@@ -102,6 +107,7 @@
         } else if (typeof dd.defaultUpdateAppearances === "function") {
           dd.defaultUpdateAppearances(font);
         }
+        if (origDA) dd.acroField.dict.set(PDFName.of("DA"), origDA);
       }
     } catch (_e) {}
   }
@@ -283,12 +289,11 @@
           } else {
             try {
               const tf = form.getTextField(entryName);
+              const bannedDA = PDFString.of("/GoudyBold " + fs.toFixed(2) + " Tf 0.68 0 0 rg");
               tf.setText(val);
-              tf.acroField.dict.set(
-                PDFName.of("DA"),
-                PDFString.of("/GoudyBold " + fs.toFixed(2) + " Tf 0.68 0 0 rg")
-              );
+              tf.acroField.dict.set(PDFName.of("DA"), bannedDA);
               tf.updateAppearances(goudyFont);
+              tf.acroField.dict.set(PDFName.of("DA"), bannedDA);
               const sf = form.getField(strikeName);
               setWidgetRect(sf, [x0, yMid - 1.0, x0 + strikeW, yMid + 1.0]);
               setWidgetFlag(sf, 4);
