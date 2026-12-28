@@ -135,56 +135,6 @@ html, body {
   flex-wrap: wrap;
 }
 
-/* Mode Toggle */
-.mode-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  cursor: pointer;
-  user-select: none;
-  padding: 5px 10px;
-  border-radius: var(--radius-sm);
-  background: var(--bg-input);
-  border: 1px solid var(--border);
-  font-size: 0.78rem;
-  color: var(--text-muted);
-}
-
-.mode-toggle input { display: none; }
-
-.toggle-track {
-  width: 30px;
-  height: 16px;
-  border-radius: 999px;
-  background: #33292d;
-  position: relative;
-  transition: background 0.18s;
-}
-
-.toggle-thumb {
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  background: var(--text);
-  transition: transform 0.18s;
-}
-
-.mode-toggle input:checked + .toggle-track {
-  background: var(--crimson);
-}
-
-.mode-toggle input:checked + .toggle-track .toggle-thumb {
-  transform: translateX(14px);
-}
-
-.toggle-label {
-  font-weight: 600;
-  color: var(--text);
-}
-
 /* Buttons */
 .btn {
   appearance: none;

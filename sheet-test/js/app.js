@@ -1475,14 +1475,7 @@
       b.addEventListener("click", () => switchPage(b.dataset.gotoPage));
     });
 
-    // Flatten toggle label
-    const optFlatten = document.getElementById("opt-flatten");
-    const optLbl = document.getElementById("opt-flatten-label");
-    optFlatten.addEventListener("change", () => {
-      optLbl.textContent = optFlatten.checked ? "Flattened PDF" : "Editable PDF";
-    });
-
-    // Export PDF
+    // Export Editable PDF
     const doExportPdf = async () => {
       const btnTop = document.getElementById("btn-export-pdf");
       const btnBot = document.getElementById("btn-export-pdf-bottom");
@@ -1491,20 +1484,19 @@
       btnBot.disabled = true;
       btnTop.textContent = "Generating PDF...";
       try {
-        const flatten = document.getElementById("opt-flatten").checked;
-        const pdfBytes = await window.MBNPdfBridge.exportSheetToPdf(STATE, DATA, flatten);
+        const pdfBytes = await window.MBNPdfBridge.exportSheetToPdf(STATE, DATA, false);
         const blob = new Blob([pdfBytes], { type: "application/pdf" });
         const url = URL.createObjectURL(blob);
         const safeName = (STATE.fields.name || "Character").trim().replace(/[^a-zA-Z0-9_\-\s]/g, "").replace(/\s+/g, "_") || "Character";
         const a = el("a", {
           href: url,
-          download: "MBN_" + safeName + (flatten ? "" : "_Editable") + ".pdf",
+          download: "MBN_" + safeName + ".pdf",
         });
         document.body.appendChild(a);
         a.click();
         a.remove();
         setTimeout(() => URL.revokeObjectURL(url), 4000);
-        showToast("PDF downloaded (" + (flatten ? "Flattened" : "Editable") + ").", "success");
+        showToast("Editable PDF downloaded.", "success");
       } catch (err) {
         console.error(err);
         showToast("PDF export failed: " + (err.message || err), "error");
