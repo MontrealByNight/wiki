@@ -45,7 +45,7 @@
             <span class="tab-num">1</span> Identity &amp; Stats
           </button>
           <button type="button" class="page-tab" data-page="2" role="tab" aria-selected="false">
-            <span class="tab-num">2</span> Advantages &amp; Haven
+            <span class="tab-num">2</span> Advantages &amp; Havens
           </button>
           <button type="button" class="page-tab" data-page="3" role="tab" aria-selected="false">
             <span class="tab-num">3</span> Disciplines &amp; Rituals
@@ -166,7 +166,7 @@
               </label>
             </div>
           </div>
-          <div class="stack-sm" id="mount-clan-bane"></div>
+          <div class="field-fill" id="mount-clan-bane"></div>
         </div>
       </div>
 
@@ -177,14 +177,15 @@
             <div class="card-header">
               <h2>Description</h2>
             </div>
-            <div class="desc-grid" id="mount-description"></div>
+            <div class="desc-split" id="mount-description"></div>
           </div>
 
           <div class="card">
             <div class="card-header">
               <h2>Notes</h2>
+              <span class="hint">Multiline notes / XP log</span>
             </div>
-            <div class="stack-sm" id="mount-notes"></div>
+            <div id="mount-notes"></div>
           </div>
         </div>
 
@@ -212,7 +213,7 @@
           <div class="tracker-block">
             <div class="tracker-head">
               <span class="tracker-title">Humanity</span>
-              <span class="pill pill-subtle" id="pill-humanity">0</span>
+              <span class="pill pill-subtle" id="pill-humanity">7</span>
             </div>
             <div id="mount-humanity"></div>
           </div>
@@ -254,7 +255,7 @@
 
       <div class="page-footer-nav">
         <span></span>
-        <button type="button" class="btn btn-secondary" data-goto-page="2">Next: Advantages &amp; Haven &rarr;</button>
+        <button type="button" class="btn btn-secondary" data-goto-page="2">Next: Advantages &amp; Havens &rarr;</button>
       </div>
     </section>
 
@@ -268,7 +269,7 @@
               <h2>Merits</h2>
               <span class="pill pill-subtle" id="pill-merit-clan">Universal</span>
             </div>
-            <div class="hint-line">Pick from the list or type custom details (e.g. specifics in parentheses).</div>
+            <div class="hint-line">Auto-fills V5 dot values (still editable). Type custom specifics after the name if needed.</div>
             <div class="stack-sm" id="mount-merits"></div>
           </div>
 
@@ -277,69 +278,35 @@
               <h2>Flaws</h2>
               <span class="pill pill-subtle" id="pill-flaw-clan">Universal</span>
             </div>
-            <div class="hint-line">Editable for specifics like <em>Mythic, Folkloric Block (Garlic)</em>. Picking <em>Twice-Cursed</em> updates Page 1 Clan Bane.</div>
+            <div class="hint-line">Auto-fills V5 dot values (editable). Add details like <em>Mythic, Folkloric Block (Garlic)</em>. Picking <em>Twice-Cursed</em> updates Page 1 Clan Bane.</div>
             <div class="stack-sm" id="mount-flaws"></div>
           </div>
 
           <div class="card">
             <div class="card-header">
               <h2>Loresheets</h2>
-              <span class="hint">Blocks 1-3: General (110) | Block 4: Bloodline / Descendant (36)</span>
+              <span class="hint">Blocks 1-3: General | Block 4: Bloodline / Descendant Of (clan-filtered)</span>
             </div>
             <div class="stack-md" id="mount-loresheets"></div>
           </div>
         </div>
 
-        <!-- Right column: Backgrounds & Haven -->
+        <!-- Right column: Backgrounds & Dual Havens -->
         <div class="stack-md">
           <div class="card">
             <div class="card-header">
               <h2>Backgrounds</h2>
-              <span class="hint">6 blocks with 8 note lines each</span>
+              <span class="hint">10 blocks (4 lines each) | Selecting Allies reveals Reliability (1 free dot, max 3) &amp; caps Effectiveness at 4</span>
             </div>
             <div class="grid-2 bg-grid" id="mount-backgrounds"></div>
           </div>
 
           <div class="card">
             <div class="card-header">
-              <h2>Haven</h2>
-              <div class="header-controls">
-                <label class="inline-check">
-                  <input type="checkbox" id="f-haven-none" />
-                  <span>No Haven?</span>
-                </label>
-                <div class="haven-rating-wrap">
-                  <span class="sub-label">Haven Rating:</span>
-                  <div id="mount-haven-rating"></div>
-                </div>
-              </div>
+              <h2>Havens</h2>
+              <span class="hint">2 independent Havens (all ratings, merits &amp; flaws capped at 3 dots)</span>
             </div>
-
-            <div class="field mb-md">
-              <label for="f-haven-name">Haven Name</label>
-              <input type="text" id="f-haven-name" data-field="haven_name" placeholder="Haven name" autocomplete="off" />
-            </div>
-
-            <div class="grid-2 mb-md">
-              <div>
-                <h3 class="sub-heading">Haven Merits</h3>
-                <div class="stack-sm" id="mount-haven-merits"></div>
-              </div>
-              <div>
-                <h3 class="sub-heading">Haven Flaws</h3>
-                <div class="stack-sm" id="mount-haven-flaws"></div>
-              </div>
-            </div>
-
-            <div class="field mb-md">
-              <label>Location</label>
-              <div class="stack-xs" id="mount-haven-location"></div>
-            </div>
-
-            <div class="field">
-              <label>Description</label>
-              <div class="stack-xs" id="mount-haven-description"></div>
-            </div>
+            <div class="grid-2 havens-grid" id="mount-havens"></div>
           </div>
         </div>
       </div>
@@ -355,16 +322,17 @@
       <div class="card">
         <div class="card-header">
           <h2>Disciplines</h2>
-          <span class="hint">Picking a Discipline filters each row (1-5) to powers of that level or lower; still editable for notes &amp; Counterfeits</span>
+          <span class="hint">Includes Amalgam &amp; Clan reminders (never locked out) plus all 3 Thin-Blood Alchemy methods</span>
         </div>
         <div class="grid-3 disc-grid" id="mount-disciplines"></div>
       </div>
 
       <div class="card">
         <div class="card-header">
-          <h2>Rituals &amp; Ceremonies</h2>
-          <span class="hint">20 slots</span>
+          <h2>Rituals, Ceremonies &amp; Formulae</h2>
+          <span class="pill pill-gold" id="pill-ritual-filter">All (BS, Ob &amp; TBA)</span>
         </div>
+        <div class="hint-line">Auto-fills Level (1-5) and dynamically filters to whichever Blood Sorcery, Oblivion, and Thin-Blood Alchemy methods you pick above.</div>
         <div class="grid-2" id="mount-rituals"></div>
       </div>
 
@@ -377,7 +345,7 @@
       </div>
 
       <div class="page-footer-nav">
-        <button type="button" class="btn btn-secondary" data-goto-page="2">&larr; Back: Advantages &amp; Haven</button>
+        <button type="button" class="btn btn-secondary" data-goto-page="2">&larr; Back: Advantages &amp; Havens</button>
         <button type="button" class="btn btn-secondary" data-goto-page="4">Next: Gear, History &amp; Visuals &rarr;</button>
       </div>
     </section>
@@ -418,9 +386,9 @@
       <div class="card">
         <div class="card-header">
           <h2>History</h2>
-          <span class="hint">12 lines</span>
+          <span class="hint">Continuous multiline field (fits 12 lines on PDF)</span>
         </div>
-        <div class="stack-xs" id="mount-history"></div>
+        <div id="mount-history"></div>
       </div>
 
       <div class="card">
@@ -471,7 +439,7 @@
   </main>
 
   <footer class="site-footer">
-    <span>Montreal By Night (V5) Character Sheet Builder &middot; Autosaved locally in your browser &middot; Export PDF anytime</span>
+    <span>Montreal By Night (V5) Character Sheet Builder &middot; Autosaved locally in your browser &middot; Export editable PDF anytime</span>
   </footer>
 
   <!-- Toast Notification -->
