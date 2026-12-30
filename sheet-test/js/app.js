@@ -2,7 +2,8 @@
 (function () {
   "use strict";
 
-  const STORAGE_KEY = "mbn_v5_sheet_state_v1";
+  const STORAGE_KEY = "mbn_v5_sheet_state_v2";
+  const LEGACY_STORAGE_KEY = "mbn_v5_sheet_state_v1";
   let DATA = null;
   let STATE = null;
 
@@ -12,10 +13,22 @@
   const boxControls = {};
   const lsRowDom = {};
   const discResBadges = {};
+  const bgAllyDom = {};
 
   let lastResBonus = 0;
   let lastTwiceCursed = false;
   let lastTraitsClan = "";
+  let lastBloodlineClan = "";
+  let lastAgeMode = "all";
+  let lastAgeKey = "";
+  let lastPredKey = "";
+  let lastMortalClan = false;
+  let lastRitMask = "";
+  const lastDiscPerBlock = {};
+  const lastTraitKey = {};
+  const lastRitualKey = {};
+  const lastMobileHaven = {};
+  const lastBgAlly = {};
   let saveTimer = null;
 
   /* ---------- Utilities ---------- */
@@ -62,7 +75,7 @@
   function makeEmptyState(data) {
     const tenets = data.config.defaults.tenets;
     const state = {
-      version: 1,
+      version: 2,
       fields: {
         name: "",
         concept: "",
@@ -78,22 +91,28 @@
         tenet_4_sect: "",
         tenet_5_humanity8: "",
         tenet_6_humanity9: "",
+        clan_bane: "",
+        desc_notes: "",
+        notes: "",
         resonance: "",
         hunting: "",
+        history: "",
       },
       dots: {
         blood_potency: 0,
-        haven_rating_dot: 0,
+        haven_1_rating_dot: 0,
+        haven_2_rating_dot: 0,
       },
       boxes: {
         health: Array.from({ length: 15 }, (_, i) => i < 4),
         willpower: Array.from({ length: 15 }, (_, i) => i < 2),
-        humanity: Array.from({ length: 10 }, () => false),
+        humanity: Array.from({ length: 10 }, (_, i) => i < 7),
         hunger: Array.from({ length: 5 }, () => false),
       },
       checks: {
         clan_alt_bane: false,
-        haven_none: false,
+        haven_1_mobile: false,
+        haven_2_mobile: false,
       },
       images: {
         relationship_map: "",
@@ -113,10 +132,80 @@
         state.fields[slug + "_spec"] = "";
       }
     }
+    for (let b = 1; b <= 10; b++) {
+      state.dots["background_" + b + "_dot"] = 0;
+      state.dots["background_" + b + "_rel_dot"] = 1;
+      state.fields["background_" + b + "_notes"] = "";
+    }
+    for (let h = 1; h <= 2; h++) {
+      state.fields["haven_" + h + "_name"] = "";
+      state.fields["haven_" + h + "_location"] = "";
+      state.fields["haven_" + h + "_description"] = "";
+    }
     return state;
   }
 
-  /* ---------- Clan / Trait / Discipline Rule Helpers ---------- */
+  function joinLinesFromObj(obj, prefix, count) {
+    const lines = [];
+    for (let i = 1; i <= count; i++) {
+      lines.push(String(obj[prefix + i] || "").trim());
+    }
+    while (lines.length && !lines[lines.length - 1]) lines.pop();
+    return lines.join("\n");
+  }
+
+  function migrateLoadedState(parsed, data) {
+    const fresh = makeEmptyState(data);
+    const pf = Object.assign({}, parsed.fields || {});
+    const pd = Object.assign({}, parsed.dots || {});
+    const pb = Object.assign({}, parsed.boxes || {});
+    const pc = Object.assign({}, parsed.checks || {});
+    const pi = Object.assign({}, parsed.images || {});
+
+    // Seamless upgrade from v1 split-line & single-haven JSON/localStorage saves
+    if (!pf.clan_bane && (pf.clan_bane_1 || pf.clan_bane_2)) {
+      pf.clan_bane = joinLinesFromObj(pf, "clan_bane_", 6);
+    }
+    if (!pf.desc_notes && (pf.desc_line_1 || pf.desc_line_2)) {
+      pf.desc_notes = joinLinesFromObj(pf, "desc_line_", data.config.description_fields.length);
+    }
+    if (!pf.notes && (pf.notes_1 || pf.notes_2)) {
+      pf.notes = joinLinesFromObj(pf, "notes_", 6);
+    }
+    if (!pf.history && (pf.history_1 || pf.history_2)) {
+      pf.history = joinLinesFromObj(pf, "history_", 12);
+    }
+    for (let b = 1; b <= 6; b++) {
+      if (!pf["background_" + b + "_notes"] && (pf["background_" + b + "_note_1"] || pf["background_" + b + "_note_2"])) {
+        pf["background_" + b + "_notes"] = joinLinesFromObj(pf, "background_" + b + "_note_", 8);
+      }
+    }
+    if (!pf.haven_1_name && (pf.haven_name || pf.haven_location_1 || pd.haven_rating_dot)) {
+      pf.haven_1_name = pf.haven_name || "";
+      pd.haven_1_rating_dot = Math.min(3, Number(pd.haven_rating_dot) || 0);
+      for (let i = 1; i <= 4; i++) {
+        if (pf["haven_merit_" + i]) pf["haven_1_merit_" + i] = pf["haven_merit_" + i];
+        if (pd["haven_merit_" + i + "_dot"]) pd["haven_1_merit_" + i + "_dot"] = Math.min(3, Number(pd["haven_merit_" + i + "_dot"]) || 0);
+      }
+      for (let i = 1; i <= 3; i++) {
+        if (pf["haven_flaw_" + i]) pf["haven_1_flaw_" + i] = pf["haven_flaw_" + i];
+        if (pd["haven_flaw_" + i + "_dot"]) pd["haven_1_flaw_" + i + "_dot"] = Math.min(3, Number(pd["haven_flaw_" + i + "_dot"]) || 0);
+      }
+      pf.haven_1_location = joinLinesFromObj(pf, "haven_location_", 3).replace(/\n+/g, ", ");
+      pf.haven_1_description = joinLinesFromObj(pf, "haven_description_", 6);
+    }
+
+    return {
+      version: 2,
+      fields: Object.assign(fresh.fields, pf),
+      dots: Object.assign(fresh.dots, pd),
+      boxes: Object.assign(fresh.boxes, pb),
+      checks: Object.assign(fresh.checks, pc),
+      images: Object.assign(fresh.images, pi),
+    };
+  }
+
+  /* ---------- Clan, Age, Humanity, Trait, Bloodline & Discipline Helpers ---------- */
   function canonClan(raw) {
     const s = String(raw || "").trim();
     if (!s) return "";
@@ -131,6 +220,52 @@
     return s;
   }
 
+  function canonAge(raw) {
+    const a = String(raw || "").trim().toLowerCase();
+    if (!a) return "";
+    if (a === "fledgling") return "Fledgling";
+    if (a === "neonate") return "Neonate";
+    if (a === "ancillae" || a === "ancilla") return "Ancillae";
+    if (a === "mortal") return "Mortal";
+    return "";
+  }
+
+  function ageMode(rawAge) {
+    const a = String(rawAge || "").trim().toLowerCase();
+    if (!a) return "all";
+    if (a === "mortal") return "mortal";
+    return "vamp";
+  }
+
+  function canonPredator(raw) {
+    const s = String(raw || "").trim();
+    if (!s) return "";
+    const mods = DATA.config.predator_humanity_mods || {};
+    if (Object.prototype.hasOwnProperty.call(mods, s)) return s;
+    const lo = s.toLowerCase();
+    for (const k of Object.keys(mods)) {
+      if (k.toLowerCase() === lo) return k;
+    }
+    return "";
+  }
+
+  function getClanListForMode(mode) {
+    const all = (DATA.dropdowns.clan || []).filter((c) => c.trim());
+    if (mode === "mortal") return ["Ghoul", "Mortal"];
+    if (mode === "vamp") return all.filter((c) => c !== "Ghoul" && c !== "Mortal");
+    return all;
+  }
+
+  function isAllyBg(raw) {
+    const s = String(raw || "").trim().toLowerCase();
+    if (!s) return false;
+    return (
+      s === "allies" || s === "ally" ||
+      s.startsWith("allies ") || s.startsWith("allies(") || s.startsWith("allies:") || s.startsWith("allies-") ||
+      s.startsWith("ally ") || s.startsWith("ally(") || s.startsWith("ally:") || s.startsWith("ally-")
+    );
+  }
+
   function traitAllowedForClan(rule, clanKey) {
     const mode = rule[1];
     const clans = rule[2];
@@ -138,18 +273,32 @@
     return mode === 1 ? inList : !inList;
   }
 
-  function buildTraitOptions(baseArr, exclArr, clanKey) {
+  function formatDotBadge(cat, name, extraPrefix) {
+    const map = DATA.trait_dots && DATA.trait_dots[cat];
+    const notes = DATA.trait_notes && DATA.trait_notes[cat];
+    const d = map && Object.prototype.hasOwnProperty.call(map, name) ? map[name] : null;
+    if (d === null || d === undefined) return extraPrefix || null;
+    const note = notes && notes[name] ? notes[name] : "";
+    let dStr = String(d) + "\u25CF";
+    if (note.includes("Variable rating:")) {
+      const m = note.match(/Variable rating:\s*([^.(]+)/i);
+      if (m) dStr = m[1].trim().replace(/\s*dots?$/i, "") + "\u25CF";
+    }
+    return extraPrefix ? extraPrefix + " | " + dStr : dStr;
+  }
+
+  function buildTraitOptions(cat, baseArr, exclArr, clanKey) {
     const items = [];
     for (const name of baseArr) {
-      items.push({ value: name, label: name, tag: null });
+      items.push({ value: name, label: name, tag: formatDotBadge(cat, name, null) });
     }
     for (const rule of exclArr) {
       if (traitAllowedForClan(rule, clanKey)) {
-        let tag = null;
+        let prefix = null;
         if (rule[1] === 1) {
-          tag = rule[2].length === 1 ? rule[2][0] : "Clan";
+          prefix = rule[2].length === 1 ? rule[2][0] : "Clan";
         }
-        items.push({ value: rule[0], label: rule[0], tag });
+        items.push({ value: rule[0], label: rule[0], tag: formatDotBadge(cat, rule[0], prefix) });
       }
     }
     items.sort((a, b) => a.label.toLowerCase().localeCompare(b.label.toLowerCase()));
@@ -168,11 +317,96 @@
     return false;
   }
 
+  function buildHavenTraitOptions(cat, baseArr, mobArr, isMobile) {
+    const list = [];
+    for (const name of baseArr) {
+      list.push({ value: name, label: name, tag: formatDotBadge(cat, name, null) });
+    }
+    if (isMobile) {
+      for (const name of mobArr) {
+        list.push({ value: name, label: name, tag: formatDotBadge(cat, name, "Mobile") });
+      }
+    }
+    list.sort((a, b) => a.label.toLowerCase().localeCompare(b.label.toLowerCase()));
+    return list;
+  }
+
+  function isMobileOnlyHavenVal(val, mobArr) {
+    const s = String(val || "").trim().toLowerCase();
+    if (!s) return false;
+    for (const nm of mobArr) {
+      const nl = nm.toLowerCase();
+      if (s === nl || s.startsWith(nl)) return true;
+    }
+    return false;
+  }
+
+  function matchBoundary(str, len) {
+    if (str.length === len) return true;
+    const ch = str.charAt(len);
+    return ch === " " || ch === "(" || ch === "-" || ch === ":" || ch === "," || ch === "/";
+  }
+
+  function resolveTraitKey(cat, rawVal) {
+    const s = String(rawVal || "").trim();
+    if (!s || s.startsWith("-")) return "";
+    const map = DATA.trait_dots && DATA.trait_dots[cat];
+    if (!map) return "";
+    if (Object.prototype.hasOwnProperty.call(map, s)) return s;
+    const lo = s.toLowerCase();
+    let bestKey = "";
+    let bestLen = 0;
+    for (const k of Object.keys(map)) {
+      const kl = k.toLowerCase();
+      if (kl === lo) return k;
+      if (kl.length > bestLen && lo.startsWith(kl) && matchBoundary(lo, kl.length)) {
+        bestKey = k;
+        bestLen = kl.length;
+      }
+    }
+    if (bestKey) return bestKey;
+    const bare = DATA.trait_bare && DATA.trait_bare[cat];
+    if (bare) {
+      if (Object.prototype.hasOwnProperty.call(bare, lo)) return bare[lo];
+      for (const bk of Object.keys(bare)) {
+        if (bk.length > bestLen && lo.startsWith(bk) && matchBoundary(lo, bk.length)) {
+          bestKey = bare[bk];
+          bestLen = bk.length;
+        }
+      }
+    }
+    return bestKey;
+  }
+
+  function bloodlineAllowedForClan(lsName, clanKey) {
+    if (!clanKey) return true;
+    if (clanKey === "Mortal" || clanKey === "Ghoul") return false;
+    const map = DATA.bloodline_clans || {};
+    if (!Object.prototype.hasOwnProperty.call(map, lsName)) return true;
+    const allowed = map[lsName];
+    if (allowed === null) return true;
+    return allowed.includes(clanKey);
+  }
+
+  function buildBloodlineOptions(clanKey) {
+    const names = Object.keys(DATA.loresheets.bloodline || {}).filter((n) => bloodlineAllowedForClan(n, clanKey));
+    names.sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
+    const map = DATA.bloodline_clans || {};
+    return names.map((n) => {
+      const allowed = map[n];
+      const tag = allowed === null ? "Any Kindred" : (Array.isArray(allowed) ? allowed.join(" / ") : null);
+      return { value: n, label: n, tag };
+    });
+  }
+
   function findDiscKey(raw) {
     const s = String(raw || "").trim();
     if (!s) return null;
     if (DATA.discipline_powers[s]) return s;
     const lo = s.toLowerCase();
+    if (lo.startsWith("thin-blood alchemy") || lo.startsWith("thin blood alchemy")) {
+      return "Thin-Blood Alchemy";
+    }
     for (const k of Object.keys(DATA.discipline_powers)) {
       if (k.toLowerCase() === lo) return k;
     }
@@ -194,6 +428,89 @@
       for (const p of tk) opts.push({ value: p, label: p });
     }
     return opts;
+  }
+
+  function stripTbaMethod(s) {
+    return String(s || "").replace(/\s+\((Athanor|Calcinatio|Fixatio)\)$/, "");
+  }
+
+  function getRitualMask() {
+    let bs = 0, ob = 0, ath = 0, cal = 0, fix = 0;
+    for (let d = 1; d <= 12; d++) {
+      const lo = String(STATE.fields["discipline_" + d] || "").trim().toLowerCase();
+      if (!lo) continue;
+      if (lo === "blood sorcery") bs = 1;
+      else if (lo === "oblivion") ob = 1;
+      else if (lo.startsWith("thin-blood alchemy") || lo.startsWith("thin blood alchemy")) {
+        let matched = false;
+        if (lo.includes("athanor")) { ath = 1; matched = true; }
+        if (lo.includes("calcinatio")) { cal = 1; matched = true; }
+        if (lo.includes("fixatio")) { fix = 1; matched = true; }
+        if (!matched) { ath = 1; cal = 1; fix = 1; }
+      }
+    }
+    return "" + bs + ob + ath + cal + fix;
+  }
+
+  function formatRitualMaskLabel(mask) {
+    if (mask === "00000") return "All (BS, Ob & 3x TBA)";
+    const parts = [];
+    if (mask.charAt(0) === "1") parts.push("Blood Sorcery");
+    if (mask.charAt(1) === "1") parts.push("Oblivion");
+    const tbaM = [];
+    if (mask.charAt(2) === "1") tbaM.push("Athanor");
+    if (mask.charAt(3) === "1") tbaM.push("Calcinatio");
+    if (mask.charAt(4) === "1") tbaM.push("Fixatio");
+    if (tbaM.length) parts.push("TBA: " + tbaM.join(", "));
+    return "Filtered: " + parts.join(" + ");
+  }
+
+  function buildRitualOptions(mask) {
+    let bs = mask.charAt(0) === "1";
+    let ob = mask.charAt(1) === "1";
+    let ath = mask.charAt(2) === "1";
+    let cal = mask.charAt(3) === "1";
+    let fix = mask.charAt(4) === "1";
+    if (!bs && !ob && !ath && !cal && !fix) {
+      bs = true; ob = true; ath = true; cal = true; fix = true;
+    }
+    const rc = DATA.rc_buckets;
+    const items = [];
+    if (bs) {
+      for (let lv = 0; lv < 5; lv++) {
+        const arr = rc.bs[lv] || [];
+        if (!arr.length) continue;
+        items.push({ value: "-Blood Sorcery: Level " + (lv + 1), label: "Blood Sorcery: Level " + (lv + 1), isHeader: true });
+        for (const r of arr) items.push({ value: r, label: r, tag: "L" + (lv + 1) });
+      }
+    }
+    if (ob) {
+      const obSrc = bs ? rc.ob_u : rc.ob;
+      for (let lv = 0; lv < 5; lv++) {
+        const arr = obSrc[lv] || [];
+        if (!arr.length) continue;
+        items.push({ value: "-Oblivion Ceremonies: Level " + (lv + 1), label: "Oblivion Ceremonies: Level " + (lv + 1), isHeader: true });
+        for (const c of arr) items.push({ value: c, label: c, tag: "L" + (lv + 1) });
+      }
+    }
+    const methods = [
+      ["Athanor Corporis", "Athanor", ath],
+      ["Calcinatio", "Calcinatio", cal],
+      ["Fixatio", "Fixatio", fix],
+    ];
+    for (const [fullM, shortM, enabled] of methods) {
+      if (!enabled) continue;
+      for (let lv = 0; lv < 5; lv++) {
+        const arr = rc.tba[lv] || [];
+        if (!arr.length) continue;
+        items.push({ value: "-TBA (" + fullM + "): Level " + (lv + 1), label: "TBA (" + fullM + "): Level " + (lv + 1), isHeader: true });
+        for (const f of arr) {
+          const fullVal = f + " (" + shortM + ")";
+          items.push({ value: fullVal, label: fullVal, tag: "L" + (lv + 1) });
+        }
+      }
+    }
+    return items;
   }
 
   function simpleOptions(arr) {
@@ -259,7 +576,6 @@
       const q = (filterText || "").trim().toLowerCase();
       filteredEntries = [];
 
-      // Always include quick clear row if field has a value
       if ((input.value || "").trim()) {
         const clearRow = el("div", { class: "combo-opt is-clear", text: "(Clear selection)" });
         clearRow.addEventListener("mousedown", (e) => {
@@ -269,7 +585,6 @@
         menu.appendChild(clearRow);
       }
 
-      // Filter items, keeping section headers only when they have matching children
       let pendingHeader = null;
       let countSelectable = 0;
 
@@ -397,17 +712,28 @@
       getValue() {
         return input.value;
       },
+      setTooltip(tip) {
+        const t = String(tip || "").trim();
+        if (t) {
+          input.title = t;
+          input.classList.add("has-tip");
+        } else {
+          input.removeAttribute("title");
+          input.classList.remove("has-tip");
+        }
+      },
     };
     combos[fieldKey] = api;
     return api;
   }
 
-  /* ---------- Clickable Dots & Tracker Boxes ---------- */
+  /* ---------- Clickable Dots & Contiguous Tracker Boxes ---------- */
   function createDots(mountEl, key, count, opts) {
     const fixedFirst = !!(opts && opts.fixedFirst);
     const split5 = !!(opts && opts.split5);
     const container = el("div", { class: split5 ? "dots-bp" : "dots" });
     const btns = [];
+    let maxVisible = count;
 
     const makeDotBtn = (idx) => {
       const b = el("button", {
@@ -420,6 +746,7 @@
         b.disabled = true;
       } else {
         b.addEventListener("click", () => {
+          if (idx > maxVisible) return;
           const cur = STATE.dots[key] || (fixedFirst ? 1 : 0);
           const minVal = fixedFirst ? 1 : 0;
           const next = cur === idx ? Math.max(minVal, idx - 1) : idx;
@@ -451,7 +778,7 @@
     const api = {
       setValue(lvl) {
         const minVal = fixedFirst ? 1 : 0;
-        const v = Math.max(minVal, Math.min(count, Number(lvl) || 0));
+        const v = Math.max(minVal, Math.min(maxVisible, Number(lvl) || 0));
         STATE.dots[key] = v;
         btns.forEach((b, i) => {
           const idx = i + 1;
@@ -461,6 +788,16 @@
           }
           b.classList.toggle("filled", idx <= v);
         });
+      },
+      setMaxVisible(n) {
+        maxVisible = Math.max(fixedFirst ? 1 : 0, Math.min(count, Number(n) || count));
+        btns.forEach((b, i) => {
+          const idx = i + 1;
+          b.classList.toggle("dot-hidden", idx > maxVisible);
+        });
+        if ((STATE.dots[key] || 0) > maxVisible) {
+          api.setValue(maxVisible);
+        }
       },
       setDisabled(flag) {
         disabledAll = !!flag;
@@ -478,6 +815,7 @@
   function createBoxes(mountEl, key, groups, opts) {
     const total = groups * 5;
     const isHunger = !!(opts && opts.isHunger);
+    const contiguous = !opts || opts.contiguous !== false;
     const row = el("div", { class: "boxes-row" });
     const btns = [];
 
@@ -489,12 +827,22 @@
           type: "button",
           class: "tbox" + (isHunger ? " is-hunger" : ""),
           "aria-label": key + " box " + (idx + 1),
+          title: "Set to " + (idx + 1),
         });
         b.addEventListener("click", () => {
           const arr = STATE.boxes[key];
-          arr[idx] = !arr[idx];
-          b.classList.toggle("filled", arr[idx]);
-          if (opts && opts.onChange) opts.onChange(arr);
+          if (contiguous) {
+            let higherOn = false;
+            for (let h = idx + 1; h < total; h++) {
+              if (arr[h]) { higherOn = true; break; }
+            }
+            const newCount = (arr[idx] && !higherOn) ? idx : (idx + 1);
+            api.setCount(newCount);
+          } else {
+            arr[idx] = !arr[idx];
+            b.classList.toggle("filled", arr[idx]);
+            if (opts && opts.onChange) opts.onChange(arr);
+          }
           scheduleSave();
         });
         btns.push(b);
@@ -595,6 +943,85 @@
     updateWillpowerPill();
   }
 
+  function syncHumanityTenetsUI(humOverride) {
+    const hum = humOverride !== undefined && humOverride !== null
+      ? humOverride
+      : (STATE.boxes.humanity || []).filter(Boolean).length;
+    const h8 = (DATA.dropdowns.humanity_8_tenet && DATA.dropdowns.humanity_8_tenet[1]) || "";
+    const h9 = (DATA.dropdowns.humanity_9_tenet && DATA.dropdowns.humanity_9_tenet[1]) || "";
+
+    const c8 = combos.tenet_5_humanity8;
+    if (c8 && h8) {
+      const v8 = String(STATE.fields.tenet_5_humanity8 || "").trim();
+      if (hum >= 8) {
+        if (!v8) c8.setValue(h8);
+      } else if (v8 === h8) {
+        c8.setValue("");
+      }
+    }
+    const c9 = combos.tenet_6_humanity9;
+    if (c9 && h9) {
+      const v9 = String(STATE.fields.tenet_6_humanity9 || "").trim();
+      if (hum >= 9) {
+        if (!v9) c9.setValue(h9);
+      } else if (v9 === h9) {
+        c9.setValue("");
+      }
+    }
+  }
+
+  function updateHumanityAuto() {
+    const aKey = canonAge(STATE.fields.age);
+    const pKey = canonPredator(STATE.fields.predator);
+    const cKey = canonClan(STATE.fields.clan);
+    const isMortal = aKey === "Mortal" || cKey === "Mortal" || cKey === "Ghoul";
+    let hum = 7;
+    if (isMortal) {
+      hum = 8;
+    } else {
+      if (aKey === "Ancillae") hum = 6;
+      const mods = DATA.config.predator_humanity_mods || {};
+      if (pKey && Object.prototype.hasOwnProperty.call(mods, pKey)) {
+        hum += mods[pKey];
+      }
+    }
+    hum = Math.max(1, Math.min(9, hum));
+    boxControls.humanity.setCount(hum);
+    syncHumanityTenetsUI(hum);
+  }
+
+  function onAgeChanged(rawAge) {
+    const mode = ageMode(rawAge);
+    const aKey = canonAge(rawAge);
+    const ageChanged = aKey !== lastAgeKey;
+    if (ageChanged) lastAgeKey = aKey;
+
+    if (mode !== lastAgeMode) {
+      lastAgeMode = mode;
+      const clanOpts = simpleOptions(getClanListForMode(mode));
+      const cc = combos.clan;
+      if (cc) {
+        cc.setItems(clanOpts);
+        const prevClan = canonClan(STATE.fields.clan);
+        const valid = prevClan && clanOpts.some((o) => o.value === prevClan);
+        if (prevClan && !valid) {
+          cc.setValue("");
+          onClanChanged("", true);
+        }
+      }
+    }
+    if (ageChanged) {
+      updateHumanityAuto();
+    }
+  }
+
+  function onPredatorChanged(rawPred) {
+    const pKey = canonPredator(rawPred);
+    if (pKey === lastPredKey) return;
+    lastPredKey = pKey;
+    updateHumanityAuto();
+  }
+
   function updateBloodPotencyAuto(bpVal) {
     const bp = Number(bpVal) || 0;
     document.getElementById("pill-bp").textContent = "BP " + bp;
@@ -624,10 +1051,38 @@
     inp.placeholder = isGhoul ? "Domitor name" : "Sire name";
   }
 
+  function applyTraitDotsUI(cat, fieldName, dotKey, maxDots, rawVal, preserveDots) {
+    const s = String(rawVal || "").trim();
+    const key = resolveTraitKey(cat, s);
+    const notesMap = DATA.trait_notes && DATA.trait_notes[cat];
+    const tip = (key && notesMap && notesMap[key]) ? notesMap[key] : "";
+    if (combos[fieldName]) combos[fieldName].setTooltip(tip);
+
+    if (!s) {
+      if (!preserveDots && lastTraitKey[fieldName]) {
+        lastTraitKey[fieldName] = "";
+        if (dotControls[dotKey]) dotControls[dotKey].setValue(0);
+      }
+      return;
+    }
+    if (!key) {
+      lastTraitKey[fieldName] = "";
+      return;
+    }
+    if (!preserveDots && lastTraitKey[fieldName] === key) return;
+    lastTraitKey[fieldName] = key;
+    if (!preserveDots && dotControls[dotKey]) {
+      const d = DATA.trait_dots[cat][key];
+      if (d !== undefined && d !== null) {
+        dotControls[dotKey].setValue(Math.min(maxDots, d));
+      }
+    }
+  }
+
   function applyClanTraitsUI(clanKey, preserveAll) {
     lastTraitsClan = clanKey;
-    const mOpts = buildTraitOptions(DATA.traits.mb, DATA.traits.me, clanKey);
-    const fOpts = buildTraitOptions(DATA.traits.fb, DATA.traits.fe, clanKey);
+    const mOpts = buildTraitOptions("m", DATA.traits.mb, DATA.traits.me, clanKey);
+    const fOpts = buildTraitOptions("f", DATA.traits.fb, DATA.traits.fe, clanKey);
 
     const pillText = clanKey ? clanKey : "Universal";
     document.getElementById("pill-merit-clan").textContent = pillText + " (" + mOpts.length + ")";
@@ -640,6 +1095,8 @@
         const mVal = STATE.fields["merit_" + i] || "";
         if (!preserveAll && isDisallowedTraitVal(mVal, DATA.traits.me, clanKey)) {
           mc.setValue("");
+          mc.setTooltip("");
+          lastTraitKey["merit_" + i] = "";
           dotControls["merit_" + i + "_dot"].setValue(0);
         }
       }
@@ -649,6 +1106,8 @@
         const fVal = STATE.fields["flaw_" + i] || "";
         if (!preserveAll && isDisallowedTraitVal(fVal, DATA.traits.fe, clanKey)) {
           fc.setValue("");
+          fc.setTooltip("");
+          lastTraitKey["flaw_" + i] = "";
           dotControls["flaw_" + i + "_dot"].setValue(0);
         }
       }
@@ -657,29 +1116,53 @@
     document.getElementById("badge-twice-cursed").classList.toggle("hidden", !lastTwiceCursed);
   }
 
+  function applyClanBloodlinesUI(clanKey, preserveAll) {
+    if (!preserveAll && clanKey === lastBloodlineClan) return;
+    lastBloodlineClan = clanKey;
+    const blOpts = buildBloodlineOptions(clanKey);
+    const pill = document.getElementById("pill-bloodline-clan");
+    if (pill) {
+      if (clanKey === "Mortal" || clanKey === "Ghoul") {
+        pill.textContent = "Unavailable (" + clanKey + ")";
+      } else if (clanKey) {
+        pill.textContent = clanKey + " (" + blOpts.length + ")";
+      } else {
+        pill.textContent = "All Kindred (" + blOpts.length + ")";
+      }
+    }
+    const c4 = combos.loresheet_4_name;
+    if (!c4) return;
+    c4.setItems(blOpts);
+    const prev = String(STATE.fields.loresheet_4_name || "").trim();
+    const blMap = DATA.bloodline_clans || {};
+    const dis = !preserveAll && prev && Object.prototype.hasOwnProperty.call(blMap, prev) && !bloodlineAllowedForClan(prev, clanKey);
+    if (dis) {
+      c4.setValue("");
+      applyLoresheetUI(4, "", true, false);
+    }
+  }
+
   function updateClanBaneUI(clanKey, allowClear) {
     const tc = hasTwiceCursed();
     lastTwiceCursed = tc;
     document.getElementById("badge-twice-cursed").classList.toggle("hidden", !tc);
 
-    const setBaneLines = (arr) => {
-      for (let i = 1; i <= 6; i++) {
-        const val = arr && i <= arr.length ? arr[i - 1] : "";
-        STATE.fields["clan_bane_" + i] = val;
-        const inp = document.querySelector('[data-field="clan_bane_' + i + '"]');
-        if (inp) inp.value = val;
-      }
+    const setBaneVal = (txt) => {
+      const clean = String(txt || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+      STATE.fields.clan_bane = clean;
+      const ta = document.querySelector('[data-field="clan_bane"]');
+      if (ta) ta.value = clean;
     };
 
     if (!clanKey || clanKey === "Ghoul" || clanKey === "Mortal") {
-      if (allowClear || clanKey === "Ghoul" || clanKey === "Mortal") setBaneLines([]);
+      if (allowClear || clanKey === "Ghoul" || clanKey === "Mortal") setBaneVal("");
       return;
     }
     const entry = DATA.clan_banes[clanKey];
     if (!entry) return;
     const isAlt = !!STATE.checks.clan_alt_bane;
-    const lines = tc ? entry.b : (isAlt ? entry.a : entry.s);
-    setBaneLines(lines);
+    const raw = tc ? entry.b : (isAlt ? entry.a : entry.s);
+    setBaneVal(Array.isArray(raw) ? raw.join("\n") : raw);
   }
 
   function onClanChanged(rawClan, committed) {
@@ -688,10 +1171,19 @@
     if (clanKey !== lastTraitsClan) {
       applyClanTraitsUI(clanKey, false);
     }
+    applyClanBloodlinesUI(clanKey, false);
+    const isMortalClan = clanKey === "Mortal" || clanKey === "Ghoul";
+    if (isMortalClan !== lastMortalClan) {
+      lastMortalClan = isMortalClan;
+      if (canonAge(STATE.fields.age) !== "Mortal") {
+        updateHumanityAuto();
+      }
+    }
     updateClanBaneUI(clanKey, committed || !rawClan.trim());
   }
 
-  function onFlawChanged() {
+  function onFlawChanged(idx, val) {
+    applyTraitDotsUI("f", "flaw_" + idx, "flaw_" + idx + "_dot", 5, val, false);
     const tc = hasTwiceCursed();
     document.getElementById("badge-twice-cursed").classList.toggle("hidden", !tc);
     if (tc !== lastTwiceCursed) {
@@ -699,6 +1191,66 @@
       const clanKey = canonClan(STATE.fields.clan);
       if (clanKey && DATA.clan_banes[clanKey]) {
         updateClanBaneUI(clanKey, false);
+      }
+    }
+  }
+
+  function updateBgAllyUI(bIdx, rawVal, preserveDots) {
+    const ally = isAllyBg(rawVal);
+    if (!preserveDots && lastBgAlly[bIdx] === ally) return;
+    lastBgAlly[bIdx] = ally;
+
+    const effCtrl = dotControls["background_" + bIdx + "_dot"];
+    const relCtrl = dotControls["background_" + bIdx + "_rel_dot"];
+    const bar = bgAllyDom[bIdx];
+
+    if (ally) {
+      if (effCtrl) effCtrl.setMaxVisible(4);
+      if (bar) bar.classList.remove("hidden");
+      if (relCtrl && !preserveDots) {
+        if ((STATE.dots["background_" + bIdx + "_rel_dot"] || 0) < 1) {
+          relCtrl.setValue(1);
+        }
+      }
+    } else {
+      if (effCtrl) effCtrl.setMaxVisible(5);
+      if (bar) bar.classList.add("hidden");
+      if (relCtrl && !preserveDots) relCtrl.setValue(1);
+    }
+  }
+
+  function updateMobileHavenUI(hIdx, preserveAll) {
+    const isMob = !!STATE.checks["haven_" + hIdx + "_mobile"];
+    if (!preserveAll && lastMobileHaven[hIdx] === isMob) return;
+    lastMobileHaven[hIdx] = isMob;
+
+    const hmOpts = buildHavenTraitOptions("hm", DATA.haven_traits.mb, DATA.haven_traits.mm, isMob);
+    const hfOpts = buildHavenTraitOptions("hf", DATA.haven_traits.fb, DATA.haven_traits.fm, isMob);
+
+    for (let i = 1; i <= 4; i++) {
+      const fn = "haven_" + hIdx + "_merit_" + i;
+      const c = combos[fn];
+      if (!c) continue;
+      c.setItems(hmOpts);
+      const prev = STATE.fields[fn] || "";
+      if (!preserveAll && !isMob && isMobileOnlyHavenVal(prev, DATA.haven_traits.mm)) {
+        c.setValue("");
+        c.setTooltip("");
+        lastTraitKey[fn] = "";
+        dotControls[fn + "_dot"].setValue(0);
+      }
+    }
+    for (let j = 1; j <= 3; j++) {
+      const fn = "haven_" + hIdx + "_flaw_" + j;
+      const c = combos[fn];
+      if (!c) continue;
+      c.setItems(hfOpts);
+      const prev = STATE.fields[fn] || "";
+      if (!preserveAll && !isMob && isMobileOnlyHavenVal(prev, DATA.haven_traits.fm)) {
+        c.setValue("");
+        c.setTooltip("");
+        lastTraitKey[fn] = "";
+        dotControls[fn + "_dot"].setValue(0);
       }
     }
   }
@@ -726,7 +1278,6 @@
       }
 
       if (!rows) {
-        // Custom/typed loresheet name: leave rows freely editable
         dom.input.classList.remove("hidden");
         dom.bannedBox.classList.add("hidden");
         dotControls[dotKey].setDisabled(false);
@@ -760,7 +1311,53 @@
     }
   }
 
-  const lastDiscPerBlock = {};
+  function updatePowerTooltipUI(discIdx, lvl, val) {
+    const fn = "discipline_" + discIdx + "_power_" + lvl;
+    const s = String(val || "").trim();
+    const notes = DATA.discipline_power_notes || {};
+    const tip = s && notes[s] ? notes[s] : "";
+    if (combos[fn]) combos[fn].setTooltip(tip);
+  }
+
+  function syncRitualChoicesUI(forceUpdate) {
+    const mask = getRitualMask();
+    if (!forceUpdate && mask === lastRitMask) return;
+    lastRitMask = mask;
+    const opts = buildRitualOptions(mask);
+    const pill = document.getElementById("pill-ritual-filter");
+    if (pill) pill.textContent = formatRitualMaskLabel(mask);
+    for (let slot = 1; slot <= 20; slot++) {
+      if (combos["ritual_" + slot]) combos["ritual_" + slot].setItems(opts);
+    }
+  }
+
+  function applyRitualUI(slot, rawVal, preserveLevel) {
+    const s = String(rawVal || "").trim();
+    const base = stripTbaMethod(s);
+    const notes = DATA.ritual_notes || {};
+    const lvls = DATA.ritual_levels_map || {};
+    const tip = (s && notes[s]) ? notes[s] : ((base && notes[base]) ? notes[base] : "");
+    if (combos["ritual_" + slot]) combos["ritual_" + slot].setTooltip(tip);
+
+    if (!s) {
+      if (!preserveLevel && lastRitualKey[slot]) {
+        lastRitualKey[slot] = "";
+        if (combos["ritual_level_" + slot]) combos["ritual_level_" + slot].setValue("");
+      }
+      return;
+    }
+    if (!preserveLevel && lastRitualKey[slot] === s) return;
+    lastRitualKey[slot] = s;
+    if (!preserveLevel && combos["ritual_level_" + slot]) {
+      const k = Object.prototype.hasOwnProperty.call(lvls, s)
+        ? s
+        : (Object.prototype.hasOwnProperty.call(lvls, base) ? base : "");
+      if (k && lvls[k]) {
+        combos["ritual_level_" + slot].setValue(lvls[k]);
+      }
+    }
+  }
+
   function applyDisciplineUI(discIdx, rawDisc, allowClear, preservePowers) {
     const key = findDiscKey(rawDisc);
     const prevKey = lastDiscPerBlock[discIdx] || "";
@@ -772,10 +1369,14 @@
         for (let lvl = 1; lvl <= 5; lvl++) {
           const pc = combos["discipline_" + discIdx + "_power_" + lvl];
           pc.setItems([]);
-          if (!preservePowers) pc.setValue("");
+          if (!preservePowers) {
+            pc.setValue("");
+            pc.setTooltip("");
+          }
         }
       }
       checkResilienceChange();
+      syncRitualChoicesUI(false);
       return;
     }
 
@@ -787,6 +1388,7 @@
         }
       }
       checkResilienceChange();
+      syncRitualChoicesUI(false);
       return;
     }
 
@@ -796,9 +1398,13 @@
       pc.setItems(buildDiscPowerOptions(key, lvl));
       if (changed && !preservePowers) {
         pc.setValue("");
+        pc.setTooltip("");
+      } else {
+        updatePowerTooltipUI(discIdx, lvl, STATE.fields["discipline_" + discIdx + "_power_" + lvl]);
       }
     }
     checkResilienceChange();
+    syncRitualChoicesUI(false);
   }
 
   function updateDotSummary() {
@@ -813,7 +1419,12 @@
       merits += STATE.dots["merit_" + i + "_dot"] || 0;
       flaws += STATE.dots["flaw_" + i + "_dot"] || 0;
     }
-    for (let b = 1; b <= 6; b++) bg += STATE.dots["background_" + b + "_dot"] || 0;
+    for (let b = 1; b <= 10; b++) {
+      bg += STATE.dots["background_" + b + "_dot"] || 0;
+      if (isAllyBg(STATE.fields["background_" + b])) {
+        bg += Math.max(0, (STATE.dots["background_" + b + "_rel_dot"] || 1) - 1);
+      }
+    }
     for (let d = 1; d <= 12; d++) disc += STATE.dots["discipline_" + d + "_dot"] || 0;
 
     document.getElementById("sum-attr").textContent = attr;
@@ -834,12 +1445,11 @@
   }
 
   function mountPage1() {
-    // Static identity text inputs
     document.querySelectorAll("#page-1 input[data-field]").forEach((inp) => {
       bindTextInput(inp, inp.dataset.field);
     });
 
-    // Age select
+    // Age select (Fledgling, Neonate, Ancillae, Mortal)
     const ageSel = document.getElementById("f-age");
     ageSel.innerHTML = "";
     for (const opt of DATA.dropdowns.age) {
@@ -849,6 +1459,7 @@
     ageSel.value = STATE.fields.age || "";
     ageSel.addEventListener("change", () => {
       STATE.fields.age = ageSel.value;
+      onAgeChanged(ageSel.value);
       scheduleSave();
     });
 
@@ -858,6 +1469,7 @@
       field: "predator",
       placeholder: "Select Predator Type...",
       items: simpleOptions(DATA.dropdowns.predator),
+      onChange: (val) => onPredatorChanged(val),
     });
 
     createCombobox(document.getElementById("mount-clan"), {
@@ -938,18 +1550,18 @@
     tenMount.appendChild(t5Host);
     createCombobox(t5Host, {
       field: "tenet_5_humanity8",
-      placeholder: "Humanity 8 Tenet (optional)...",
+      placeholder: "Humanity 8 Tenet (auto-filled at Humanity 8+)...",
       items: simpleOptions(DATA.dropdowns.humanity_8_tenet),
     });
     const t6Host = el("div");
     tenMount.appendChild(t6Host);
     createCombobox(t6Host, {
       field: "tenet_6_humanity9",
-      placeholder: "Humanity 9 Tenet (optional)...",
+      placeholder: "Humanity 9 Tenet (auto-filled at Humanity 9+)...",
       items: simpleOptions(DATA.dropdowns.humanity_9_tenet),
     });
 
-    // Touchstones & Clan Bane
+    // Touchstones (6 single lines) & Multiline Clan Bane
     const tsMount = document.getElementById("mount-touchstones");
     const cbMount = document.getElementById("mount-clan-bane");
     tsMount.innerHTML = "";
@@ -958,11 +1570,15 @@
       const tInp = el("input", { type: "text", "data-field": "touchstone_" + i, placeholder: "Touchstone / Conviction " + i });
       bindTextInput(tInp, "touchstone_" + i);
       tsMount.appendChild(tInp);
-
-      const bInp = el("input", { type: "text", "data-field": "clan_bane_" + i, placeholder: "Clan Bane line " + i });
-      bindTextInput(bInp, "clan_bane_" + i);
-      cbMount.appendChild(bInp);
     }
+    const baneTa = el("textarea", {
+      class: "textarea-bane",
+      rows: "6",
+      "data-field": "clan_bane",
+      placeholder: "Auto-fills when Clan is chosen (editable)...",
+    });
+    bindTextInput(baneTa, "clan_bane");
+    cbMount.appendChild(baneTa);
 
     const altCheck = document.getElementById("f-clan-alt-bane");
     altCheck.checked = !!STATE.checks.clan_alt_bane;
@@ -972,38 +1588,56 @@
       scheduleSave();
     });
 
-    // Description
+    // Description (11 left fields + single multiline desc_notes on right)
     const descMount = document.getElementById("mount-description");
     descMount.innerHTML = "";
-    DATA.config.description_fields.forEach(([slug, lbl], idx) => {
+    const descLeft = el("div", { class: "desc-left" });
+    DATA.config.description_fields.forEach(([slug, lbl]) => {
       const leftInp = el("input", { type: "text", "data-field": "desc_" + slug, placeholder: lbl.replace(":", "") });
-      const rightInp = el("input", { type: "text", "data-field": "desc_line_" + (idx + 1), placeholder: "Appearance / details..." });
       bindTextInput(leftInp, "desc_" + slug);
-      bindTextInput(rightInp, "desc_line_" + (idx + 1));
-      descMount.appendChild(el("div", { class: "desc-row" }, [
+      descLeft.appendChild(el("div", { class: "desc-row" }, [
         el("span", { class: "desc-lbl", text: lbl }),
         leftInp,
-        rightInp,
       ]));
     });
+    const descRight = el("div", { class: "desc-right field" });
+    const descTa = el("textarea", {
+      rows: "11",
+      "data-field": "desc_notes",
+      placeholder: "Appearance, demeanor, distinguishing marks, clothing...",
+    });
+    bindTextInput(descTa, "desc_notes");
+    descRight.appendChild(el("label", { text: "Appearance & Details" }));
+    descRight.appendChild(descTa);
+    descMount.appendChild(descLeft);
+    descMount.appendChild(descRight);
 
-    // Notes
+    // Notes (single multiline field)
     const notesMount = document.getElementById("mount-notes");
     notesMount.innerHTML = "";
-    for (let i = 1; i <= 6; i++) {
-      const inp = el("input", { type: "text", "data-field": "notes_" + i, placeholder: "Note line " + i });
-      bindTextInput(inp, "notes_" + i);
-      notesMount.appendChild(inp);
-    }
+    const notesTa = el("textarea", {
+      class: "textarea-notes",
+      rows: "6",
+      "data-field": "notes",
+      placeholder: "Character notes, XP log, reminders...",
+    });
+    bindTextInput(notesTa, "notes");
+    notesMount.appendChild(notesTa);
 
-    // Trackers & Blood Potency
-    createBoxes(document.getElementById("mount-health"), "health", 3, { onChange: updateHealthPill });
-    createBoxes(document.getElementById("mount-willpower"), "willpower", 3, { onChange: updateWillpowerPill });
+    // Contiguous Trackers & Blood Potency
+    createBoxes(document.getElementById("mount-health"), "health", 3, { contiguous: true, onChange: updateHealthPill });
+    createBoxes(document.getElementById("mount-willpower"), "willpower", 3, { contiguous: true, onChange: updateWillpowerPill });
     createBoxes(document.getElementById("mount-humanity"), "humanity", 2, {
-      onChange: (arr) => { document.getElementById("pill-humanity").textContent = arr.filter(Boolean).length; },
+      contiguous: true,
+      onChange: (arr) => {
+        const count = arr.filter(Boolean).length;
+        document.getElementById("pill-humanity").textContent = count;
+        syncHumanityTenetsUI(count);
+      },
     });
     createBoxes(document.getElementById("mount-hunger"), "hunger", 1, {
       isHunger: true,
+      contiguous: true,
       onChange: (arr) => { document.getElementById("pill-hunger").textContent = arr.filter(Boolean).length; },
     });
 
@@ -1038,7 +1672,7 @@
   }
 
   function mountPage2() {
-    // Merits & Flaws
+    // Merits & Flaws (with automatic dot rating fill + tooltips)
     const meritsMount = document.getElementById("mount-merits");
     const flawsMount = document.getElementById("mount-flaws");
     meritsMount.innerHTML = "";
@@ -1048,7 +1682,11 @@
       const mHost = el("div");
       const mDots = el("div");
       meritsMount.appendChild(el("div", { class: "trait-row" }, [mHost, mDots]));
-      createCombobox(mHost, { field: "merit_" + i, placeholder: "Merit " + i + " (select or type)..." });
+      createCombobox(mHost, {
+        field: "merit_" + i,
+        placeholder: "Merit " + i + " (select or type)...",
+        onChange: (val) => applyTraitDotsUI("m", "merit_" + i, "merit_" + i + "_dot", 5, val, false),
+      });
       createDots(mDots, "merit_" + i + "_dot", 5);
 
       const fHost = el("div");
@@ -1057,24 +1695,29 @@
       createCombobox(fHost, {
         field: "flaw_" + i,
         placeholder: "Flaw " + i + " (select or type)...",
-        onChange: () => onFlawChanged(),
+        onChange: (val) => onFlawChanged(i, val),
       });
       createDots(fDots, "flaw_" + i + "_dot", 5);
     }
 
-    // Loresheets 1-3 (General) + 4 (Bloodline/Descendant)
+    // Loresheets 1-3 (General) + 4 (Bloodline / Descendant Of - Clan-Filtered)
     const lsMount = document.getElementById("mount-loresheets");
     lsMount.innerHTML = "";
     const genItems = Object.keys(DATA.loresheets.general).sort().map((n) => ({ value: n, label: n }));
-    const blItems = Object.keys(DATA.loresheets.bloodline).sort().map((n) => ({ value: n, label: n }));
+    const blItems = buildBloodlineOptions("");
 
     for (let b = 1; b <= 4; b++) {
       const isBl = b === 4;
       const nameHost = el("div");
+      const headPill = el("span", {
+        class: "pill pill-subtle",
+        id: isBl ? "pill-bloodline-clan" : null,
+        text: isBl ? "All Kindred (" + blItems.length + ")" : "General (" + genItems.length + ")",
+      });
       const blk = el("div", { class: "ls-block" }, [
         el("div", { class: "ls-block-head" }, [
-          el("span", { class: "ls-block-title", text: isBl ? "Loresheet / Bloodline" : "Loresheet " + b }),
-          el("span", { class: "pill pill-subtle", text: isBl ? "Bloodlines & Descendants" : "General" }),
+          el("span", { class: "ls-block-title", text: isBl ? "Bloodline / Descendant Of" : "Loresheet " + b }),
+          headPill,
         ]),
         nameHost,
       ]);
@@ -1109,92 +1752,142 @@
       lsMount.appendChild(blk);
     }
 
-    // Backgrounds (6 blocks, each with 8 note lines - show 3 by default with quick expand for all 8!)
+    // 10 Backgrounds (4-line multiline textarea + dynamic Allies Reliability bar & Dot 5 cap)
     const bgMount = document.getElementById("mount-backgrounds");
     bgMount.innerHTML = "";
     const bgOpts = simpleOptions(DATA.dropdowns.backgrounds);
-    for (let b = 1; b <= 6; b++) {
+    for (let b = 1; b <= 10; b++) {
       const headCombo = el("div");
       const headDots = el("div");
-      const notesWrap = el("div", { class: "stack-xs" });
-      const extraWrap = el("div", { class: "stack-xs hidden" });
+      const relDotsHost = el("div");
+      const allyBar = el("div", { class: "bg-ally-bar hidden" }, [
+        el("span", { class: "bg-ally-label" }, [
+          "Reliability:",
+          el("span", { class: "bg-ally-hint", text: "(1 free dot, max 3)" }),
+        ]),
+        relDotsHost,
+      ]);
+      bgAllyDom[b] = allyBar;
 
-      for (let n = 1; n <= 8; n++) {
-        const inp = el("input", {
-          type: "text",
-          "data-field": "background_" + b + "_note_" + n,
-          placeholder: "Detail line " + n,
-        });
-        bindTextInput(inp, "background_" + b + "_note_" + n);
-        if (n <= 3) notesWrap.appendChild(inp);
-        else extraWrap.appendChild(inp);
-      }
-
-      const expandBtn = el("button", { type: "button", class: "bg-notes-toggle", text: "+ Show lines 4-8" });
-      expandBtn.addEventListener("click", () => {
-        const opening = extraWrap.classList.contains("hidden");
-        extraWrap.classList.toggle("hidden", !opening);
-        expandBtn.textContent = opening ? "- Hide extra lines (4-8)" : "+ Show lines 4-8";
+      const notesTa = el("textarea", {
+        class: "textarea-bg",
+        rows: "3",
+        "data-field": "background_" + b + "_notes",
+        placeholder: "Details / notes...",
       });
+      bindTextInput(notesTa, "background_" + b + "_notes");
 
       const blk = el("div", { class: "bg-block" }, [
         el("div", { class: "trait-row" }, [headCombo, headDots]),
-        notesWrap,
-        extraWrap,
-        expandBtn,
+        allyBar,
+        notesTa,
       ]);
-      createCombobox(headCombo, { field: "background_" + b, placeholder: "Background " + b + "...", items: bgOpts });
+      createCombobox(headCombo, {
+        field: "background_" + b,
+        placeholder: "Background " + b + "...",
+        items: bgOpts,
+        onChange: (val) => updateBgAllyUI(b, val, false),
+      });
       createDots(headDots, "background_" + b + "_dot", 5);
+      createDots(relDotsHost, "background_" + b + "_rel_dot", 3, { fixedFirst: true });
       bgMount.appendChild(blk);
     }
 
-    // Haven
-    const hnCheck = document.getElementById("f-haven-none");
-    hnCheck.checked = !!STATE.checks.haven_none;
-    hnCheck.addEventListener("change", () => {
-      STATE.checks.haven_none = hnCheck.checked;
-      scheduleSave();
-    });
-    createDots(document.getElementById("mount-haven-rating"), "haven_rating_dot", 5);
-    bindTextInput(document.getElementById("f-haven-name"), "haven_name");
+    // Dual Independent 3-Dot Havens (Haven 1 & Haven 2)
+    const havensMount = document.getElementById("mount-havens");
+    havensMount.innerHTML = "";
+    const locOpts = simpleOptions(DATA.dropdowns.haven_locations);
 
-    const hmMount = document.getElementById("mount-haven-merits");
-    const hfMount = document.getElementById("mount-haven-flaws");
-    hmMount.innerHTML = "";
-    hfMount.innerHTML = "";
-    const hmOpts = simpleOptions(DATA.dropdowns.havenmerits);
-    const hfOpts = simpleOptions(DATA.dropdowns.havenflaws);
+    for (let h = 1; h <= 2; h++) {
+      const mobCheck = el("input", { type: "checkbox", id: "f-haven-" + h + "-mobile" });
+      mobCheck.checked = !!STATE.checks["haven_" + h + "_mobile"];
+      mobCheck.addEventListener("change", () => {
+        STATE.checks["haven_" + h + "_mobile"] = mobCheck.checked;
+        updateMobileHavenUI(h, false);
+        scheduleSave();
+      });
 
-    for (let i = 1; i <= 6; i++) {
-      const mh = el("div"), md = el("div");
-      hmMount.appendChild(el("div", { class: "trait-row" }, [mh, md]));
-      createCombobox(mh, { field: "haven_merit_" + i, placeholder: "Haven Merit " + i, items: hmOpts });
-      createDots(md, "haven_merit_" + i + "_dot", 5);
+      const ratingHost = el("div");
+      const nameInp = el("input", {
+        type: "text",
+        id: "f-haven-" + h + "-name",
+        "data-field": "haven_" + h + "_name",
+        placeholder: "Haven " + h + " name...",
+        autocomplete: "off",
+      });
+      bindTextInput(nameInp, "haven_" + h + "_name");
 
-      const fh = el("div"), fd = el("div");
-      hfMount.appendChild(el("div", { class: "trait-row" }, [fh, fd]));
-      createCombobox(fh, { field: "haven_flaw_" + i, placeholder: "Haven Flaw " + i, items: hfOpts });
-      createDots(fd, "haven_flaw_" + i + "_dot", 5);
-    }
+      const meritsWrap = el("div", { class: "stack-xs" });
+      const flawsWrap = el("div", { class: "stack-xs" });
+      const locHost = el("div");
+      const descTa = el("textarea", {
+        class: "textarea-haven-desc",
+        rows: "4",
+        "data-field": "haven_" + h + "_description",
+        placeholder: "Haven layout, defenses, security notes...",
+      });
+      bindTextInput(descTa, "haven_" + h + "_description");
 
-    const hLocMount = document.getElementById("mount-haven-location");
-    const hDescMount = document.getElementById("mount-haven-description");
-    hLocMount.innerHTML = "";
-    hDescMount.innerHTML = "";
-    for (let i = 1; i <= 3; i++) {
-      const inp = el("input", { type: "text", "data-field": "haven_location_" + i, placeholder: "Location line " + i });
-      bindTextInput(inp, "haven_location_" + i);
-      hLocMount.appendChild(inp);
-    }
-    for (let i = 1; i <= 6; i++) {
-      const inp = el("input", { type: "text", "data-field": "haven_description_" + i, placeholder: "Haven description line " + i });
-      bindTextInput(inp, "haven_description_" + i);
-      hDescMount.appendChild(inp);
+      const panel = el("div", { class: "haven-panel" }, [
+        el("div", { class: "haven-panel-head" }, [
+          el("span", { class: "haven-panel-title", text: "Haven " + h }),
+          el("div", { class: "haven-controls-row" }, [
+            el("label", { class: "inline-check" }, [mobCheck, el("span", { text: "Mobile Haven?" })]),
+            el("div", { class: "haven-rating-wrap" }, [
+              el("span", { class: "sub-label", text: "Rating:" }),
+              ratingHost,
+            ]),
+          ]),
+        ]),
+        el("div", { class: "field" }, [el("label", { for: "f-haven-" + h + "-name", text: "Name" }), nameInp]),
+        el("div", {}, [el("h3", { class: "sub-heading", text: "Haven Merits" }), meritsWrap]),
+        el("div", {}, [el("h3", { class: "sub-heading", text: "Haven Flaws" }), flawsWrap]),
+        el("div", { class: "field" }, [el("label", { text: "Location" }), locHost]),
+        el("div", { class: "field" }, [el("label", { text: "Description" }), descTa]),
+      ]);
+
+      createDots(ratingHost, "haven_" + h + "_rating_dot", 3);
+
+      const hmInit = buildHavenTraitOptions("hm", DATA.haven_traits.mb, DATA.haven_traits.mm, false);
+      const hfInit = buildHavenTraitOptions("hf", DATA.haven_traits.fb, DATA.haven_traits.fm, false);
+
+      for (let i = 1; i <= 4; i++) {
+        const fn = "haven_" + h + "_merit_" + i;
+        const mh = el("div"), md = el("div");
+        meritsWrap.appendChild(el("div", { class: "trait-row" }, [mh, md]));
+        createCombobox(mh, {
+          field: fn,
+          placeholder: "Haven Merit " + i + "...",
+          items: hmInit,
+          onChange: (val) => applyTraitDotsUI("hm", fn, fn + "_dot", 3, val, false),
+        });
+        createDots(md, fn + "_dot", 3);
+      }
+      for (let j = 1; j <= 3; j++) {
+        const fn = "haven_" + h + "_flaw_" + j;
+        const fh = el("div"), fd = el("div");
+        flawsWrap.appendChild(el("div", { class: "trait-row" }, [fh, fd]));
+        createCombobox(fh, {
+          field: fn,
+          placeholder: "Haven Flaw " + j + "...",
+          items: hfInit,
+          onChange: (val) => applyTraitDotsUI("hf", fn, fn + "_dot", 3, val, false),
+        });
+        createDots(fd, fn + "_dot", 3);
+      }
+
+      createCombobox(locHost, {
+        field: "haven_" + h + "_location",
+        placeholder: "Select Montreal district or type...",
+        items: locOpts,
+      });
+
+      havensMount.appendChild(panel);
     }
   }
 
   function mountPage3() {
-    // 12 Disciplines
+    // 12 Disciplines (includes 3 TBA methods + Amalgam/Clan tooltips)
     const discMount = document.getElementById("mount-disciplines");
     discMount.innerHTML = "";
     const discOpts = simpleOptions(DATA.dropdowns.disciplines);
@@ -1230,16 +1923,19 @@
           field: "discipline_" + d + "_power_" + lvl,
           placeholder: "Level " + lvl + " power...",
           items: [],
-          onChange: () => checkResilienceChange(),
+          onChange: (val) => {
+            updatePowerTooltipUI(d, lvl, val);
+            checkResilienceChange();
+          },
         });
       }
       discMount.appendChild(blk);
     }
 
-    // 20 Rituals & Ceremonies (2 cols x 10 rows)
+    // 20 Rituals, Ceremonies & Formulae (2 cols x 10 rows, smart Discipline filtering + auto-level)
     const ritMount = document.getElementById("mount-rituals");
     ritMount.innerHTML = "";
-    const ritOpts = simpleOptions(DATA.dropdowns.rituals_and_ceremonies);
+    const initRitOpts = buildRitualOptions("00000");
     const lvlOpts = simpleOptions(DATA.dropdowns.ritual_levels);
 
     for (let col = 0; col < 2; col++) {
@@ -1249,8 +1945,17 @@
         const rHost = el("div");
         const lHost = el("div");
         colWrap.appendChild(el("div", { class: "ritual-row" }, [rHost, lHost]));
-        createCombobox(rHost, { field: "ritual_" + slot, placeholder: "Ritual / Ceremony " + slot, items: ritOpts });
-        createCombobox(lHost, { field: "ritual_level_" + slot, placeholder: "Lvl", items: lvlOpts });
+        createCombobox(rHost, {
+          field: "ritual_" + slot,
+          placeholder: "Ritual / Ceremony / Formula " + slot,
+          items: initRitOpts,
+          onChange: (val) => applyRitualUI(slot, val, false),
+        });
+        createCombobox(lHost, {
+          field: "ritual_level_" + slot,
+          placeholder: "Lvl",
+          items: lvlOpts,
+        });
       }
       ritMount.appendChild(colWrap);
     }
@@ -1304,13 +2009,16 @@
       weapMount.appendChild(el("div", { class: "weapon-row" }, [w, d]));
     }
 
-    for (let i = 1; i <= 12; i++) {
-      const h = el("input", { type: "text", "data-field": "history_" + i, placeholder: "Character history line " + i });
-      bindTextInput(h, "history_" + i);
-      histMount.appendChild(h);
-    }
+    const histTa = el("textarea", {
+      class: "textarea-history",
+      rows: "10",
+      "data-field": "history",
+      placeholder: "Character background, Embrace story, mortal past, ties to Montreal...",
+    });
+    bindTextInput(histTa, "history");
+    histMount.appendChild(histTa);
 
-    // Visuals Upload / Dropzones (normalize any image format to PNG/JPEG for pdf-lib!)
+    // Visuals Upload / Dropzones (normalize any image format to PNG/JPEG for pdf-lib)
     for (const key of ["relationship_map", "character_sketch"]) {
       const dz = document.getElementById("dz-" + key);
       const fileInp = document.getElementById("input-" + key);
@@ -1323,7 +2031,6 @@
         reader.onload = () => {
           const img = new Image();
           img.onload = () => {
-            // Normalize via offscreen canvas (caps max side at 1400px & guarantees clean PNG/JPEG for pdf-lib)
             const maxDim = 1400;
             let w = img.naturalWidth, h = img.naturalHeight;
             if (w > maxDim || h > maxDim) {
@@ -1399,15 +2106,26 @@
 
   /* ---------- Full State -> DOM Sync (used on load, JSON import, PDF import, Reset) ---------- */
   function syncAllFromState() {
-    // Plain inputs
-    document.querySelectorAll("input[data-field]").forEach((inp) => {
+    // Plain inputs & textareas
+    document.querySelectorAll("input[data-field], textarea[data-field]").forEach((inp) => {
       inp.value = STATE.fields[inp.dataset.field] || "";
     });
     document.getElementById("f-age").value = STATE.fields.age || "";
 
     // Checkboxes
     document.getElementById("f-clan-alt-bane").checked = !!STATE.checks.clan_alt_bane;
-    document.getElementById("f-haven-none").checked = !!STATE.checks.haven_none;
+    for (let h = 1; h <= 2; h++) {
+      const cb = document.getElementById("f-haven-" + h + "-mobile");
+      if (cb) cb.checked = !!STATE.checks["haven_" + h + "_mobile"];
+    }
+
+    // Age -> Clan dropdown filtering (preserving saved values)
+    lastAgeMode = ageMode(STATE.fields.age);
+    lastAgeKey = canonAge(STATE.fields.age);
+    lastPredKey = canonPredator(STATE.fields.predator);
+    if (combos.clan) {
+      combos.clan.setItems(simpleOptions(getClanListForMode(lastAgeMode)));
+    }
 
     // Combos
     for (const [key, api] of Object.entries(combos)) {
@@ -1416,29 +2134,67 @@
 
     // Dots
     for (const [key, api] of Object.entries(dotControls)) {
-      const isAttr = key.startsWith("attr_");
-      api.setValue(STATE.dots[key] ?? (isAttr ? 1 : 0));
+      const isFixed = key.startsWith("attr_") || key.endsWith("_rel_dot");
+      api.setValue(STATE.dots[key] ?? (isFixed ? 1 : 0));
     }
 
-    // Boxes
+    // Boxes (preserve saved Humanity without clobbering manual edits)
     for (const key of ["health", "willpower", "humanity", "hunger"]) {
       if (boxControls[key]) boxControls[key].setArray(STATE.boxes[key]);
     }
 
     // Clan-dependent UI (preserving saved values)
     const clanKey = canonClan(STATE.fields.clan);
+    lastMortalClan = clanKey === "Mortal" || clanKey === "Ghoul";
     updateSireLabelUI(clanKey);
     applyClanTraitsUI(clanKey, true);
+    lastBloodlineClan = "";
+    applyClanBloodlinesUI(clanKey, true);
 
-    // Loresheets (preserving saved values while restoring banned UI)
+    // Restore trait tracking & tooltips without overwriting saved dots
+    for (let i = 1; i <= 7; i++) {
+      lastTraitKey["merit_" + i] = "";
+      applyTraitDotsUI("m", "merit_" + i, "merit_" + i + "_dot", 5, STATE.fields["merit_" + i] || "", true);
+      lastTraitKey["flaw_" + i] = "";
+      applyTraitDotsUI("f", "flaw_" + i, "flaw_" + i + "_dot", 5, STATE.fields["flaw_" + i] || "", true);
+    }
+
+    // Loresheets
     for (let b = 1; b <= 4; b++) {
       applyLoresheetUI(b, STATE.fields["loresheet_" + b + "_name"] || "", false, true);
     }
 
-    // Disciplines (preserving saved powers while restoring dropdowns)
+    // Backgrounds & Allies Reliability
+    for (let b = 1; b <= 10; b++) {
+      lastBgAlly[b] = undefined;
+      updateBgAllyUI(b, STATE.fields["background_" + b] || "", true);
+    }
+
+    // Dual Havens & Mobile Haven filtering + trait tooltips
+    for (let h = 1; h <= 2; h++) {
+      lastMobileHaven[h] = undefined;
+      updateMobileHavenUI(h, true);
+      for (let i = 1; i <= 4; i++) {
+        const fn = "haven_" + h + "_merit_" + i;
+        lastTraitKey[fn] = "";
+        applyTraitDotsUI("hm", fn, fn + "_dot", 3, STATE.fields[fn] || "", true);
+      }
+      for (let j = 1; j <= 3; j++) {
+        const fn = "haven_" + h + "_flaw_" + j;
+        lastTraitKey[fn] = "";
+        applyTraitDotsUI("hf", fn, fn + "_dot", 3, STATE.fields[fn] || "", true);
+      }
+    }
+
+    // Disciplines & Rituals/Ceremonies/Formulae
     for (let d = 1; d <= 12; d++) {
       lastDiscPerBlock[d] = "";
       applyDisciplineUI(d, STATE.fields["discipline_" + d] || "", false, true);
+    }
+    syncRitualChoicesUI(true);
+    for (let slot = 1; slot <= 20; slot++) {
+      lastRitualKey[slot] = "";
+      applyRitualUI(slot, STATE.fields["ritual_" + slot] || "", true);
     }
 
     // Visuals & Pills
@@ -1522,7 +2278,7 @@
       showToast("Saved sheet JSON file.", "success");
     });
 
-    // Load JSON
+    // Load JSON (supports v1 & v2 files)
     const fileJson = document.getElementById("file-load-json");
     document.getElementById("btn-load-json").addEventListener("click", () => fileJson.click());
     fileJson.addEventListener("change", () => {
@@ -1535,15 +2291,7 @@
           if (!parsed || typeof parsed !== "object" || !parsed.fields) {
             throw new Error("Invalid MBN sheet JSON file.");
           }
-          const fresh = makeEmptyState(DATA);
-          STATE = {
-            version: 1,
-            fields: Object.assign(fresh.fields, parsed.fields || {}),
-            dots: Object.assign(fresh.dots, parsed.dots || {}),
-            boxes: Object.assign(fresh.boxes, parsed.boxes || {}),
-            checks: Object.assign(fresh.checks, parsed.checks || {}),
-            images: Object.assign(fresh.images, parsed.images || {}),
-          };
+          STATE = migrateLoadedState(parsed, DATA);
           syncAllFromState();
           scheduleSave();
           showToast("Loaded character sheet from JSON.", "success");
@@ -1555,7 +2303,7 @@
       fileJson.value = "";
     });
 
-    // Import Editable PDF
+    // Import Editable PDF (supports modern & legacy PDFs)
     const filePdf = document.getElementById("file-import-pdf");
     document.getElementById("btn-import-pdf").addEventListener("click", () => filePdf.click());
     filePdf.addEventListener("change", async () => {
@@ -1564,18 +2312,10 @@
       try {
         const buf = await f.arrayBuffer();
         const imported = await window.MBNPdfBridge.importSheetFromPdf(buf, DATA);
-        const fresh = makeEmptyState(DATA);
-        STATE = {
-          version: 1,
-          fields: Object.assign(fresh.fields, imported.fields),
-          dots: Object.assign(fresh.dots, imported.dots),
-          boxes: Object.assign(fresh.boxes, imported.boxes),
-          checks: Object.assign(fresh.checks, imported.checks),
-          images: fresh.images,
-        };
+        STATE = migrateLoadedState(imported, DATA);
         syncAllFromState();
         scheduleSave();
-        showToast("Imported character data from PDF!", "success");
+        showToast("Imported character data from PDF.", "success");
       } catch (err) {
         console.error(err);
         showToast(err.message || "Could not import PDF.", "error");
@@ -1588,6 +2328,7 @@
       if (!window.confirm("Reset the entire character sheet back to blank defaults?")) return;
       STATE = makeEmptyState(DATA);
       localStorage.removeItem(STORAGE_KEY);
+      localStorage.removeItem(LEGACY_STORAGE_KEY);
       syncAllFromState();
       showToast("Sheet reset to blank defaults.");
     });
@@ -1601,25 +2342,12 @@
       if (!resp.ok) throw new Error("Could not load sheet_data.json (HTTP " + resp.status + ")");
       DATA = await resp.json();
 
-      // Restore autosaved state if available
-      const fresh = makeEmptyState(DATA);
+      // Restore autosaved state (auto-migrating from v1 if present)
       try {
-        const saved = localStorage.getItem(STORAGE_KEY);
-        if (saved) {
-          const parsed = JSON.parse(saved);
-          STATE = {
-            version: 1,
-            fields: Object.assign(fresh.fields, parsed.fields || {}),
-            dots: Object.assign(fresh.dots, parsed.dots || {}),
-            boxes: Object.assign(fresh.boxes, parsed.boxes || {}),
-            checks: Object.assign(fresh.checks, parsed.checks || {}),
-            images: Object.assign(fresh.images, parsed.images || {}),
-          };
-        } else {
-          STATE = fresh;
-        }
+        const saved = localStorage.getItem(STORAGE_KEY) || localStorage.getItem(LEGACY_STORAGE_KEY);
+        STATE = saved ? migrateLoadedState(JSON.parse(saved), DATA) : makeEmptyState(DATA);
       } catch (_e) {
-        STATE = fresh;
+        STATE = makeEmptyState(DATA);
       }
 
       mountPage1();

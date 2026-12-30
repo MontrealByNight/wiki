@@ -36,6 +36,16 @@
     return { mime, bytes };
   }
 
+  function isAllyBgName(raw) {
+    const s = String(raw || "").trim().toLowerCase();
+    if (!s) return false;
+    return (
+      s === "allies" || s === "ally" ||
+      s.startsWith("allies ") || s.startsWith("allies(") || s.startsWith("allies:") || s.startsWith("allies-") ||
+      s.startsWith("ally ") || s.startsWith("ally(") || s.startsWith("ally:") || s.startsWith("ally-")
+    );
+  }
+
   function setWidgetFlag(field, flagNum) {
     const { PDFName, PDFNumber } = global.PDFLib;
     const widgets = field.acroField.getWidgets();
@@ -76,7 +86,7 @@
       const { PDFName } = global.PDFLib;
       const tf = form.getTextField(name);
       const origDA = tf.acroField.dict.get(PDFName.of("DA"));
-      const s = val == null ? "" : String(val);
+      const s = val == null ? "" : String(val).replace(/\r\n/g, "\n").replace(/\r/g, "\n");
       tf.setText(s);
       if (s.trim() || forceUpdate) {
         tf.updateAppearances(font);
@@ -133,10 +143,10 @@
   }
 
   /**
-   * Export current web app state to a filled Montreal by Night 4-page PDF.
+   * Export current web app state to a filled, editable Montreal by Night 4-page PDF.
    * @param {object} state - Sheet state from app.js
    * @param {object} data - Loaded sheet_data.json bundle
-   * @param {boolean} flatten - True for Discord/mobile-safe flattened PDF, False for editable AcroForm PDF
+   * @param {boolean} flatten - Always false for editable PDFs; kept for optional compatibility
    * @returns {Promise<Uint8Array>}
    */
   async function exportSheetToPdf(state, data, flatten) {
@@ -218,24 +228,24 @@
       }
     }
 
-    // Tenets, Touchstones, Clan Bane + Alternate Bane (forceUpdate on tenets since template has default text)
+    // Tenets, Touchstones, Multiline Clan Bane + Alternate Bane
     for (let i = 1; i <= 3; i++) setText(form, "tenet_" + i, f["tenet_" + i], goudyFont, true);
     setCombo(form, "tenet_4_sect", f.tenet_4_sect, goudyFont, true);
     setCombo(form, "tenet_5_humanity8", f.tenet_5_humanity8, goudyFont, true);
     setCombo(form, "tenet_6_humanity9", f.tenet_6_humanity9, goudyFont, true);
     for (let i = 1; i <= 6; i++) {
       setText(form, "touchstone_" + i, f["touchstone_" + i], goudyFont);
-      setText(form, "clan_bane_" + i, f["clan_bane_" + i], goudyFont);
     }
+    setText(form, "clan_bane", f.clan_bane, goudyFont);
     setCheck(form, "clan_alt_bane", !!checks.clan_alt_bane);
 
-    // Description & Notes
+    // Description (11 left fields + single multiline desc_notes) & Multiline Notes
     for (let i = 0; i < data.config.description_fields.length; i++) {
       const slug = data.config.description_fields[i][0];
       setText(form, "desc_" + slug, f["desc_" + slug], goudyFont);
-      setText(form, "desc_line_" + (i + 1), f["desc_line_" + (i + 1)], goudyFont);
     }
-    for (let i = 1; i <= 6; i++) setText(form, "notes_" + i, f["notes_" + i], goudyFont);
+    setText(form, "desc_notes", f.desc_notes, goudyFont);
+    setText(form, "notes", f.notes, goudyFont);
 
     // Trackers & Blood Potency
     applyBoxTrack(form, "health", 15, boxes.health);
@@ -250,7 +260,7 @@
     setCombo(form, "resonance", f.resonance, goudyFont);
     setCombo(form, "hunting", f.hunting, goudyFont);
 
-    // --- 2. PAGE 2: Merits, Flaws, Loresheets, Backgrounds, Haven ---
+    // --- 2. PAGE 2: Merits, Flaws, Loresheets, 10 Backgrounds + Allies, Dual 3-Dot Havens ---
     for (let i = 1; i <= 7; i++) {
       setCombo(form, "merit_" + i, f["merit_" + i], goudyFont);
       applyDots(form, "merit_" + i + "_dot", 1, 5, dots["merit_" + i + "_dot"] || 0);
@@ -258,7 +268,7 @@
       applyDots(form, "flaw_" + i + "_dot", 1, 5, dots["flaw_" + i + "_dot"] || 0);
     }
 
-    // Loresheets 1-4 (including red strikethrough BANNED POWER rendering!)
+    // Loresheets 1-4 (including red strikethrough BANNED POWER rendering)
     const bannedOverlaysToDraw = [];
     for (let b = 1; b <= 4; b++) {
       const cat = b === 4 ? "bloodline" : "general";
@@ -282,7 +292,6 @@
           const x0 = geom.loresheet_strike_x0;
 
           if (flatten) {
-            // Clear widget so we draw crisp crimson text + strike bar directly onto Page 2!
             setText(form, entryName, "", goudyFont, true);
             safeRemoveField(form, strikeName);
             bannedOverlaysToDraw.push({ text: val, fs, x0, yMid, strikeW });
@@ -310,29 +319,61 @@
       }
     }
 
-    // Backgrounds 1-6
-    for (let b = 1; b <= 6; b++) {
-      setCombo(form, "background_" + b, f["background_" + b], goudyFont);
-      applyDots(form, "background_" + b + "_dot", 1, 5, dots["background_" + b + "_dot"] || 0);
-      for (let n = 1; n <= 8; n++) {
-        setText(form, "background_" + b + "_note_" + n, f["background_" + b + "_note_" + n], goudyFont);
+    // Backgrounds 1-10 (multiline notes + dynamic Allies Reliability bar & Dot 5 cap)
+    const bgRects = geom.bg_notes_rects || {};
+    for (let b = 1; b <= 10; b++) {
+      const bgVal = f["background_" + b] || "";
+      const isAlly = isAllyBgName(bgVal);
+      setCombo(form, "background_" + b, bgVal, goudyFont);
+      const effDots = isAlly ? Math.min(4, dots["background_" + b + "_dot"] || 0) : (dots["background_" + b + "_dot"] || 0);
+      applyDots(form, "background_" + b + "_dot", 1, 5, effDots);
+
+      const rc = bgRects[String(b)];
+      if (isAlly) {
+        try { setWidgetFlag(form.getField("background_" + b + "_dot_5"), 6); } catch (_e) {}
+        try { setWidgetFlag(form.getField("background_" + b + "_dot5_mask"), 4); } catch (_e) {}
+        try { setWidgetFlag(form.getField("background_" + b + "_rel_bar"), 4); } catch (_e) {}
+        const relLevel = Math.max(1, Math.min(3, dots["background_" + b + "_rel_dot"] || 1));
+        for (const rIdx of [2, 3]) {
+          try { setWidgetFlag(form.getField("background_" + b + "_rel_dot_" + rIdx), 4); } catch (_e) {}
+          setCheck(form, "background_" + b + "_rel_dot_" + rIdx, rIdx <= relLevel);
+        }
+        if (rc) {
+          try { setWidgetRect(form.getTextField("background_" + b + "_notes"), [rc[0], rc[1], rc[2], rc[4]]); } catch (_e) {}
+        }
+      } else {
+        try { setWidgetFlag(form.getField("background_" + b + "_dot_5"), 4); } catch (_e) {}
+        try { setWidgetFlag(form.getField("background_" + b + "_dot5_mask"), 6); } catch (_e) {}
+        try { setWidgetFlag(form.getField("background_" + b + "_rel_bar"), 6); } catch (_e) {}
+        for (const rIdx of [2, 3]) {
+          setCheck(form, "background_" + b + "_rel_dot_" + rIdx, false);
+          try { setWidgetFlag(form.getField("background_" + b + "_rel_dot_" + rIdx), 6); } catch (_e) {}
+        }
+        if (rc) {
+          try { setWidgetRect(form.getTextField("background_" + b + "_notes"), [rc[0], rc[1], rc[2], rc[3]]); } catch (_e) {}
+        }
       }
+      setText(form, "background_" + b + "_notes", f["background_" + b + "_notes"], goudyFont);
     }
 
-    // Haven
-    setCheck(form, "haven_none", !!checks.haven_none);
-    applyDots(form, "haven_rating_dot", 1, 5, dots.haven_rating_dot || 0);
-    setText(form, "haven_name", f.haven_name, goudyFont);
-    for (let i = 1; i <= 6; i++) {
-      setCombo(form, "haven_merit_" + i, f["haven_merit_" + i], goudyFont);
-      applyDots(form, "haven_merit_" + i + "_dot", 1, 5, dots["haven_merit_" + i + "_dot"] || 0);
-      setCombo(form, "haven_flaw_" + i, f["haven_flaw_" + i], goudyFont);
-      applyDots(form, "haven_flaw_" + i + "_dot", 1, 5, dots["haven_flaw_" + i + "_dot"] || 0);
+    // Dual Havens (haven_1_* & haven_2_*, all ratings/merits/flaws capped at 3 dots)
+    for (let h = 1; h <= 2; h++) {
+      setCheck(form, "haven_" + h + "_mobile", !!checks["haven_" + h + "_mobile"]);
+      applyDots(form, "haven_" + h + "_rating_dot", 1, 3, dots["haven_" + h + "_rating_dot"] || 0);
+      setText(form, "haven_" + h + "_name", f["haven_" + h + "_name"], goudyFont);
+      for (let i = 1; i <= 4; i++) {
+        setCombo(form, "haven_" + h + "_merit_" + i, f["haven_" + h + "_merit_" + i], goudyFont);
+        applyDots(form, "haven_" + h + "_merit_" + i + "_dot", 1, 3, dots["haven_" + h + "_merit_" + i + "_dot"] || 0);
+      }
+      for (let i = 1; i <= 3; i++) {
+        setCombo(form, "haven_" + h + "_flaw_" + i, f["haven_" + h + "_flaw_" + i], goudyFont);
+        applyDots(form, "haven_" + h + "_flaw_" + i + "_dot", 1, 3, dots["haven_" + h + "_flaw_" + i + "_dot"] || 0);
+      }
+      setCombo(form, "haven_" + h + "_location", f["haven_" + h + "_location"], goudyFont);
+      setText(form, "haven_" + h + "_description", f["haven_" + h + "_description"], goudyFont);
     }
-    for (let i = 1; i <= 3; i++) setText(form, "haven_location_" + i, f["haven_location_" + i], goudyFont);
-    for (let i = 1; i <= 6; i++) setText(form, "haven_description_" + i, f["haven_description_" + i], goudyFont);
 
-    // --- 3. PAGE 3: Disciplines, Rituals & Ceremonies, Blood Bonds ---
+    // --- 3. PAGE 3: Disciplines, Rituals/Ceremonies/Formulae, Blood Bonds ---
     for (let d = 1; d <= 12; d++) {
       setCombo(form, "discipline_" + d, f["discipline_" + d], goudyFont);
       applyDots(form, "discipline_" + d + "_dot", 1, 5, dots["discipline_" + d + "_dot"] || 0);
@@ -349,7 +390,7 @@
       setText(form, "blood_bond_rating_" + i, f["blood_bond_rating_" + i], goudyFont);
     }
 
-    // --- 4. PAGE 4: Possessions, History, Visuals ---
+    // --- 4. PAGE 4: Possessions, Multiline History, Visuals ---
     for (let i = 1; i <= 8; i++) {
       setText(form, "gear_" + i, f["gear_" + i], goudyFont);
       setText(form, "equipment_" + i, f["equipment_" + i], goudyFont);
@@ -359,9 +400,7 @@
       setText(form, "weapon_" + i, f["weapon_" + i], goudyFont);
       setText(form, "weapon_damage_" + i, f["weapon_damage_" + i], goudyFont);
     }
-    for (let i = 1; i <= 12; i++) {
-      setText(form, "history_" + i, f["history_" + i], goudyFont);
-    }
+    setText(form, "history", f.history, goudyFont);
 
     // Embed uploaded Visuals onto Page 4
     for (const key of ["relationship_map", "character_sketch"]) {
@@ -372,7 +411,7 @@
           const embedded = mime.includes("jpeg") || mime.includes("jpg")
             ? await pdfDoc.embedJpg(bytes)
             : await pdfDoc.embedPng(bytes);
-          const box = geom.visuals[key]; // [x0, y0_pdf, x1, y1_pdf]
+          const box = geom.visuals[key];
           const pad = 4.0;
           const maxW = (box[2] - box[0]) - pad * 2;
           const maxH = (box[3] - box[1]) - pad * 2;
@@ -387,10 +426,8 @@
       }
     }
 
-    // Finalize: flatten (WITHOUT overwriting our crisp vector circle/box appearances!) or keep editable
     if (flatten) {
       form.flatten({ updateFieldAppearances: false });
-      // Draw crimson BANNED POWER text + strikethrough lines cleanly on top of Page 2
       for (const item of bannedOverlaysToDraw) {
         page2.drawText(item.text, {
           x: 39.2,
@@ -416,7 +453,7 @@
   }
 
   /**
-   * Import filled AcroForm values from a previously exported editable MBN modern PDF.
+   * Import filled AcroForm values from a modern (or legacy v1) editable MBN PDF.
    * @param {ArrayBuffer} arrayBuffer
    * @param {object} data - Loaded sheet_data.json bundle
    * @returns {Promise<object>} Partial state object { fields, dots, boxes, checks }
@@ -431,10 +468,16 @@
       throw new Error("This PDF appears to be flattened (no fillable fields found). To edit later, use Save JSON or export an Editable PDF.");
     }
 
-    const readText = (name) => {
+    const fieldSet = new Set(allFields.map((fld) => fld.getName()));
+
+    const readText = (name, keepNewlines) => {
+      if (!fieldSet.has(name)) return "";
       try {
         const fld = form.getField(name);
-        if (typeof fld.getText === "function") return (fld.getText() || "").trim();
+        if (typeof fld.getText === "function") {
+          const raw = fld.getText() || "";
+          return keepNewlines ? raw.replace(/\r\n/g, "\n").replace(/\r/g, "\n").replace(/\s+$/, "") : raw.trim();
+        }
         if (typeof fld.getSelected === "function") {
           const sel = fld.getSelected();
           return sel && sel.length ? String(sel[0]).trim() : "";
@@ -442,7 +485,14 @@
       } catch (_e) {}
       return "";
     };
+    const joinLegacyLines = (prefix, count) => {
+      const lines = [];
+      for (let i = 1; i <= count; i++) lines.push(readText(prefix + i));
+      while (lines.length && !lines[lines.length - 1]) lines.pop();
+      return lines.join("\n");
+    };
     const readCheck = (name) => {
+      if (!fieldSet.has(name)) return false;
       try { return form.getCheckBox(name).isChecked(); } catch (_e) { return false; }
     };
     const countDots = (prefix, startIdx, endIdx, base) => {
@@ -483,15 +533,22 @@
     out.fields.tenet_6_humanity9 = readText("tenet_6_humanity9");
     for (let i = 1; i <= 6; i++) {
       out.fields["touchstone_" + i] = readText("touchstone_" + i);
-      out.fields["clan_bane_" + i] = readText("clan_bane_" + i);
     }
+    out.fields.clan_bane = fieldSet.has("clan_bane")
+      ? readText("clan_bane", true)
+      : joinLegacyLines("clan_bane_", 6);
     out.checks.clan_alt_bane = readCheck("clan_alt_bane");
+
     for (let i = 0; i < data.config.description_fields.length; i++) {
       const slug = data.config.description_fields[i][0];
       out.fields["desc_" + slug] = readText("desc_" + slug);
-      out.fields["desc_line_" + (i + 1)] = readText("desc_line_" + (i + 1));
     }
-    for (let i = 1; i <= 6; i++) out.fields["notes_" + i] = readText("notes_" + i);
+    out.fields.desc_notes = fieldSet.has("desc_notes")
+      ? readText("desc_notes", true)
+      : joinLegacyLines("desc_line_", data.config.description_fields.length);
+    out.fields.notes = fieldSet.has("notes")
+      ? readText("notes", true)
+      : joinLegacyLines("notes_", 6);
 
     out.boxes.health = readBoxes("health", 15);
     out.boxes.willpower = readBoxes("willpower", 15);
@@ -503,7 +560,7 @@
       out.fields["bp_" + pair[1][0]] = readText("bp_" + pair[1][0]);
     }
 
-    // Page 2
+    // Page 2: Merits, Flaws, Loresheets
     for (let i = 1; i <= 7; i++) {
       out.fields["merit_" + i] = readText("merit_" + i);
       out.dots["merit_" + i + "_dot"] = countDots("merit_" + i + "_dot", 1, 5, 0);
@@ -518,22 +575,52 @@
         out.dots[k + "_dot"] = countDots(k + "_dot", 1, 5, 0);
       }
     }
-    for (let b = 1; b <= 6; b++) {
-      out.fields["background_" + b] = readText("background_" + b);
+
+    // Backgrounds 1-10 (supports both modern multiline + Allies Reliability and legacy 6x8 PDFs)
+    for (let b = 1; b <= 10; b++) {
+      const bgName = readText("background_" + b);
+      out.fields["background_" + b] = bgName;
       out.dots["background_" + b + "_dot"] = countDots("background_" + b + "_dot", 1, 5, 0);
-      for (let n = 1; n <= 8; n++) out.fields["background_" + b + "_note_" + n] = readText("background_" + b + "_note_" + n);
+      out.dots["background_" + b + "_rel_dot"] = isAllyBgName(bgName)
+        ? countDots("background_" + b + "_rel_dot", 2, 3, 1)
+        : 1;
+      out.fields["background_" + b + "_notes"] = fieldSet.has("background_" + b + "_notes")
+        ? readText("background_" + b + "_notes", true)
+        : joinLegacyLines("background_" + b + "_note_", 8);
     }
-    out.checks.haven_none = readCheck("haven_none");
-    out.dots.haven_rating_dot = countDots("haven_rating_dot", 1, 5, 0);
-    out.fields.haven_name = readText("haven_name");
-    for (let i = 1; i <= 6; i++) {
-      out.fields["haven_merit_" + i] = readText("haven_merit_" + i);
-      out.dots["haven_merit_" + i + "_dot"] = countDots("haven_merit_" + i + "_dot", 1, 5, 0);
-      out.fields["haven_flaw_" + i] = readText("haven_flaw_" + i);
-      out.dots["haven_flaw_" + i + "_dot"] = countDots("haven_flaw_" + i + "_dot", 1, 5, 0);
+
+    // Dual Havens (supports modern haven_1/haven_2 and legacy single haven_*)
+    if (fieldSet.has("haven_1_name") || fieldSet.has("haven_1_location")) {
+      for (let h = 1; h <= 2; h++) {
+        out.checks["haven_" + h + "_mobile"] = readCheck("haven_" + h + "_mobile");
+        out.dots["haven_" + h + "_rating_dot"] = countDots("haven_" + h + "_rating_dot", 1, 3, 0);
+        out.fields["haven_" + h + "_name"] = readText("haven_" + h + "_name");
+        for (let i = 1; i <= 4; i++) {
+          out.fields["haven_" + h + "_merit_" + i] = readText("haven_" + h + "_merit_" + i);
+          out.dots["haven_" + h + "_merit_" + i + "_dot"] = countDots("haven_" + h + "_merit_" + i + "_dot", 1, 3, 0);
+        }
+        for (let i = 1; i <= 3; i++) {
+          out.fields["haven_" + h + "_flaw_" + i] = readText("haven_" + h + "_flaw_" + i);
+          out.dots["haven_" + h + "_flaw_" + i + "_dot"] = countDots("haven_" + h + "_flaw_" + i + "_dot", 1, 3, 0);
+        }
+        out.fields["haven_" + h + "_location"] = readText("haven_" + h + "_location");
+        out.fields["haven_" + h + "_description"] = readText("haven_" + h + "_description", true);
+      }
+    } else if (fieldSet.has("haven_name")) {
+      // Legacy single-haven PDF migration -> Haven 1
+      out.dots.haven_1_rating_dot = Math.min(3, countDots("haven_rating_dot", 1, 5, 0));
+      out.fields.haven_1_name = readText("haven_name");
+      for (let i = 1; i <= 4; i++) {
+        out.fields["haven_1_merit_" + i] = readText("haven_merit_" + i);
+        out.dots["haven_1_merit_" + i + "_dot"] = Math.min(3, countDots("haven_merit_" + i + "_dot", 1, 5, 0));
+      }
+      for (let i = 1; i <= 3; i++) {
+        out.fields["haven_1_flaw_" + i] = readText("haven_flaw_" + i);
+        out.dots["haven_1_flaw_" + i + "_dot"] = Math.min(3, countDots("haven_flaw_" + i + "_dot", 1, 5, 0));
+      }
+      out.fields.haven_1_location = joinLegacyLines("haven_location_", 3).replace(/\n+/g, ", ");
+      out.fields.haven_1_description = joinLegacyLines("haven_description_", 6);
     }
-    for (let i = 1; i <= 3; i++) out.fields["haven_location_" + i] = readText("haven_location_" + i);
-    for (let i = 1; i <= 6; i++) out.fields["haven_description_" + i] = readText("haven_description_" + i);
 
     // Page 3
     for (let d = 1; d <= 12; d++) {
@@ -560,7 +647,9 @@
       out.fields["weapon_" + i] = readText("weapon_" + i);
       out.fields["weapon_damage_" + i] = readText("weapon_damage_" + i);
     }
-    for (let i = 1; i <= 12; i++) out.fields["history_" + i] = readText("history_" + i);
+    out.fields.history = fieldSet.has("history")
+      ? readText("history", true)
+      : joinLegacyLines("history_", 12);
 
     return out;
   }
