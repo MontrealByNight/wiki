@@ -2,12 +2,22 @@
 (function () {
   "use strict";
 
+  const WORKSPACE_KEY = "mbn_v5_workspace_v3";
   const STORAGE_KEY = "mbn_v5_sheet_state_v2";
   const LEGACY_STORAGE_KEY = "mbn_v5_sheet_state_v1";
   const CC_GUIDE_KEY = "mbn_v5_cc_guide_on";
   const CC_SKILL_PRESET_KEY = "mbn_v5_cc_skill_preset";
+  const IDB_NAME = "mbn_v5_sheet_db";
+  const IDB_STORE = "tab_images";
+  const IDB_VERSION = 1;
+
   let DATA = null;
   let STATE = null;
+  let WORKSPACE = null; // { version: 3, activeId: string, tabs: [{ id, updatedAt, state }] }
+  let sharedMode = false;
+  let pendingCloseTabId = null;
+  let pendingRestoreBackup = null;
+  let idbPromise = null;
   let ccGuideOn = true;
   let ccSkillPreset = "auto";
 
@@ -67,13 +77,644 @@
     }, 3400);
   }
 
+  /* ---------- IndexedDB Image Store (keeps localStorage lightweight for many tabs) ---------- */
+  function openImageDB() {
+    if (idbPromise) return idbPromise;
+    idbPromise = new Promise((resolve) => {
+      try {
+        if (!window.indexedDB) { resolve(null); return; }
+        const req = window.indexedDB.open(IDB_NAME, IDB_VERSION);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains(IDB_STORE)) {
+            db.createObjectStore(IDB_STORE);
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => resolve(null);
+      } catch (_e) {
+        resolve(null);
+      }
+    });
+    return idbPromise;
+  }
+
+  async function idbGetImages(tabId) {
+    const db = await openImageDB();
+    if (!db || !tabId) return null;
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(IDB_STORE, "readonly");
+        const req = tx.objectStore(IDB_STORE).get(tabId);
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => resolve(null);
+      } catch (_e) {
+        resolve(null);
+      }
+    });
+  }
+
+  async function idbSetImages(tabId, images) {
+    const db = await openImageDB();
+    if (!db || !tabId) return;
+    const rel = (images && images.relationship_map) || "";
+    const sk = (images && images.character_sketch) || "";
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(IDB_STORE, "readwrite");
+        const store = tx.objectStore(IDB_STORE);
+        if (!rel && !sk) {
+          store.delete(tabId);
+        } else {
+          store.put({ relationship_map: rel, character_sketch: sk }, tabId);
+        }
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      } catch (_e) {
+        resolve();
+      }
+    });
+  }
+
+  async function idbDeleteImages(tabId) {
+    const db = await openImageDB();
+    if (!db || !tabId) return;
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(IDB_STORE, "readwrite");
+        tx.objectStore(IDB_STORE).delete(tabId);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      } catch (_e) {
+        resolve();
+      }
+    });
+  }
+
+  async function idbClearImages() {
+    const db = await openImageDB();
+    if (!db) return;
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(IDB_STORE, "readwrite");
+        tx.objectStore(IDB_STORE).clear();
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      } catch (_e) {
+        resolve();
+      }
+    });
+  }
+
+  function makeTabId() {
+    return "tab_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 7);
+  }
+
+  function cloneState(st) {
+    return JSON.parse(JSON.stringify(st));
+  }
+
+  function stripImagesForLocal(st) {
+    const copy = cloneState(st);
+    copy.images = { relationship_map: "", character_sketch: "" };
+    return copy;
+  }
+
+  function getActiveTab() {
+    if (!WORKSPACE || !WORKSPACE.tabs || !WORKSPACE.tabs.length) return null;
+    return WORKSPACE.tabs.find((t) => t.id === WORKSPACE.activeId) || WORKSPACE.tabs[0];
+  }
+
+  function isStateBlank(st) {
+    if (!st || !DATA) return true;
+    const empty = makeEmptyState(DATA);
+    for (const [k, v] of Object.entries(st.fields || {})) {
+      const ev = empty.fields[k] || "";
+      if (String(v || "").trim() !== String(ev).trim()) return false;
+    }
+    for (const [k, v] of Object.entries(st.dots || {})) {
+      const ev = empty.dots[k] ?? 0;
+      if ((v || 0) !== ev) return false;
+    }
+    for (const k of ["health", "willpower", "humanity", "hunger"]) {
+      const arr = (st.boxes && st.boxes[k]) || [];
+      const earr = empty.boxes[k] || [];
+      for (let i = 0; i < earr.length; i++) {
+        if (!!arr[i] !== !!earr[i]) return false;
+      }
+    }
+    for (const [k, v] of Object.entries(st.checks || {})) {
+      if (!!v !== !!empty.checks[k]) return false;
+    }
+    if (st.images && (st.images.relationship_map || st.images.character_sketch)) return false;
+    return true;
+  }
+
+  function persistWorkspaceNow() {
+    if (sharedMode || !WORKSPACE || !STATE) return;
+    const tab = getActiveTab();
+    if (tab) {
+      tab.state = stripImagesForLocal(STATE);
+      tab.updatedAt = Date.now();
+      idbSetImages(tab.id, STATE.images);
+    }
+    try {
+      localStorage.setItem(WORKSPACE_KEY, JSON.stringify(WORKSPACE));
+    } catch (_e) {}
+  }
+
   function scheduleSave() {
+    if (sharedMode) {
+      updateSharedBannerTitle();
+      return;
+    }
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => {
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(STATE));
-      } catch (_e) {}
+      persistWorkspaceNow();
     }, 220);
+  }
+
+  /* ---------- Share Link Encoding / Decoding (URL Hash #s=...) ---------- */
+  function bytesToBase64Url(bytes) {
+    let bin = "";
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+  }
+
+  function base64UrlToBytes(b64) {
+    let norm = String(b64 || "").replace(/-/g, "+").replace(/_/g, "/");
+    while (norm.length % 4) norm += "=";
+    const bin = atob(norm);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+
+  async function compressTextForUrl(str) {
+    const rawBytes = new TextEncoder().encode(str);
+    if (typeof CompressionStream === "function") {
+      try {
+        const cs = new CompressionStream("deflate-raw");
+        const outPromise = new Response(cs.readable).arrayBuffer();
+        const writer = cs.writable.getWriter();
+        await writer.write(rawBytes);
+        await writer.close();
+        const buf = await outPromise;
+        return "z." + bytesToBase64Url(new Uint8Array(buf));
+      } catch (_e) {}
+    }
+    return "u." + bytesToBase64Url(rawBytes);
+  }
+
+  async function decompressTextFromUrl(payload) {
+    if (!payload || typeof payload !== "string") throw new Error("Empty share payload.");
+    if (payload.startsWith("z.")) {
+      if (typeof DecompressionStream !== "function") {
+        throw new Error("Your browser does not support opening compressed share links.");
+      }
+      const compressed = base64UrlToBytes(payload.slice(2));
+      const ds = new DecompressionStream("deflate-raw");
+      const outPromise = new Response(ds.readable).arrayBuffer();
+      const writer = ds.writable.getWriter();
+      await writer.write(compressed);
+      await writer.close();
+      const buf = await outPromise;
+      return new TextDecoder().decode(buf);
+    }
+    if (payload.startsWith("u.")) {
+      return new TextDecoder().decode(base64UrlToBytes(payload.slice(2)));
+    }
+    throw new Error("Unrecognized share link format.");
+  }
+
+  function stateToShareDelta(st) {
+    const empty = makeEmptyState(DATA);
+    const delta = { v: 2, f: {}, d: {}, b: {}, c: {} };
+    for (const [k, v] of Object.entries(st.fields || {})) {
+      const sv = String(v || "");
+      const ev = String(empty.fields[k] || "");
+      if (sv !== ev) delta.f[k] = sv;
+    }
+    for (const [k, v] of Object.entries(st.dots || {})) {
+      const nv = Number(v) || 0;
+      const ev = Number(empty.dots[k]) || 0;
+      if (nv !== ev) delta.d[k] = nv;
+    }
+    for (const k of ["health", "willpower", "humanity", "hunger"]) {
+      const arr = (st.boxes && st.boxes[k]) || [];
+      const earr = empty.boxes[k] || [];
+      let diff = false;
+      let bits = "";
+      for (let i = 0; i < earr.length; i++) {
+        const bit = arr[i] ? "1" : "0";
+        bits += bit;
+        if (!!arr[i] !== !!earr[i]) diff = true;
+      }
+      if (diff) delta.b[k] = bits;
+    }
+    for (const [k, v] of Object.entries(st.checks || {})) {
+      if (!!v !== !!empty.checks[k]) delta.c[k] = v ? 1 : 0;
+    }
+    if (!Object.keys(delta.f).length) delete delta.f;
+    if (!Object.keys(delta.d).length) delete delta.d;
+    if (!Object.keys(delta.b).length) delete delta.b;
+    if (!Object.keys(delta.c).length) delete delta.c;
+    return delta;
+  }
+
+  function shareDeltaToState(delta) {
+    if (!delta || typeof delta !== "object") throw new Error("Corrupted share link data.");
+    const st = makeEmptyState(DATA);
+    if (delta.f && typeof delta.f === "object") {
+      for (const [k, v] of Object.entries(delta.f)) st.fields[k] = String(v || "");
+    }
+    if (delta.d && typeof delta.d === "object") {
+      for (const [k, v] of Object.entries(delta.d)) st.dots[k] = Number(v) || 0;
+    }
+    if (delta.b && typeof delta.b === "object") {
+      for (const [k, v] of Object.entries(delta.b)) {
+        if (!st.boxes[k]) continue;
+        if (typeof v === "string") {
+          for (let i = 0; i < st.boxes[k].length && i < v.length; i++) {
+            st.boxes[k][i] = v.charAt(i) === "1";
+          }
+        } else if (Array.isArray(v)) {
+          for (let i = 0; i < st.boxes[k].length && i < v.length; i++) {
+            st.boxes[k][i] = !!v[i];
+          }
+        }
+      }
+    }
+    if (delta.c && typeof delta.c === "object") {
+      for (const [k, v] of Object.entries(delta.c)) st.checks[k] = !!v;
+    }
+    return migrateLoadedState(st, DATA);
+  }
+
+  async function buildShareUrl(st) {
+    const json = JSON.stringify(stateToShareDelta(st));
+    const encoded = await compressTextForUrl(json);
+    const base = window.location.href.split("#")[0];
+    return base + "#s=" + encoded;
+  }
+
+  function getSharePayloadFromHash() {
+    const h = window.location.hash || "";
+    const m = h.match(/^#s=([A-Za-z0-9._-]+)$/);
+    return m ? m[1] : "";
+  }
+
+  function clearShareHash() {
+    if (window.location.hash) {
+      try {
+        window.history.replaceState(null, "", window.location.pathname + window.location.search);
+      } catch (_e) {
+        window.location.hash = "";
+      }
+    }
+  }
+
+  function updateSharedBannerTitle() {
+    const titleEl = document.getElementById("shared-banner-title");
+    if (!titleEl || !STATE) return;
+    const cname = (STATE.fields.name || "").trim() || "Untitled Character";
+    const clan = canonClan(STATE.fields.clan);
+    titleEl.textContent = "Viewing shared sheet: " + cname + (clan ? " (" + clan + ")" : "");
+  }
+
+  function renderCharTabs() {
+    const host = document.getElementById("char-tabs");
+    if (!host || !WORKSPACE) return;
+    host.innerHTML = "";
+    for (const tab of WORKSPACE.tabs) {
+      const srcState = (!sharedMode && tab.id === WORKSPACE.activeId && STATE) ? STATE : tab.state;
+      const name = ((srcState && srcState.fields && srcState.fields.name) || "").trim() || "Untitled Sheet";
+      const clan = canonClan((srcState && srcState.fields && srcState.fields.clan) || "");
+      const isActive = !sharedMode && tab.id === WORKSPACE.activeId;
+
+      const closeBtn = el("button", {
+        type: "button",
+        class: "char-tab-close",
+        title: "Close " + name,
+        "aria-label": "Close " + name,
+        html: "&times;",
+      });
+      closeBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        requestCloseTab(tab.id);
+      });
+
+      const tabBtn = el("div", {
+        class: "char-tab" + (isActive ? " active" : "") + (sharedMode ? " is-dimmed" : ""),
+        role: "tab",
+        tabindex: "0",
+        "aria-selected": isActive ? "true" : "false",
+        title: name + (clan ? " (" + clan + ")" : ""),
+      }, [
+        el("span", { class: "char-tab-label", text: name }),
+        clan ? el("span", { class: "char-tab-clan", text: clan }) : null,
+        closeBtn,
+      ]);
+
+      tabBtn.addEventListener("click", () => selectTab(tab.id));
+      tabBtn.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          selectTab(tab.id);
+        }
+      });
+      host.appendChild(tabBtn);
+    }
+  }
+
+  async function selectTab(tabId) {
+    if (!WORKSPACE) return;
+    if (!sharedMode && WORKSPACE.activeId === tabId) return;
+    if (!sharedMode) {
+      clearTimeout(saveTimer);
+      persistWorkspaceNow();
+    } else {
+      sharedMode = false;
+      clearShareHash();
+      const sb = document.getElementById("shared-banner");
+      if (sb) sb.classList.add("hidden");
+    }
+    const target = WORKSPACE.tabs.find((t) => t.id === tabId) || WORKSPACE.tabs[0];
+    if (!target) return;
+    WORKSPACE.activeId = target.id;
+    const loaded = migrateLoadedState(cloneState(target.state), DATA);
+    const idbImgs = await idbGetImages(target.id);
+    if (idbImgs) {
+      loaded.images.relationship_map = idbImgs.relationship_map || loaded.images.relationship_map || "";
+      loaded.images.character_sketch = idbImgs.character_sketch || loaded.images.character_sketch || "";
+    }
+    STATE = loaded;
+    try { localStorage.setItem(WORKSPACE_KEY, JSON.stringify(WORKSPACE)); } catch (_e) {}
+    renderCharTabs();
+    syncAllFromState();
+  }
+
+  async function createNewTab(initialState, toastMsg) {
+    if (!WORKSPACE) return;
+    if (!sharedMode) {
+      clearTimeout(saveTimer);
+      persistWorkspaceNow();
+    } else {
+      sharedMode = false;
+      clearShareHash();
+      const sb = document.getElementById("shared-banner");
+      if (sb) sb.classList.add("hidden");
+    }
+    const st = initialState ? migrateLoadedState(cloneState(initialState), DATA) : makeEmptyState(DATA);
+    const id = makeTabId();
+    await idbSetImages(id, st.images);
+    WORKSPACE.tabs.push({
+      id,
+      updatedAt: Date.now(),
+      state: stripImagesForLocal(st),
+    });
+    WORKSPACE.activeId = id;
+    STATE = st;
+    try { localStorage.setItem(WORKSPACE_KEY, JSON.stringify(WORKSPACE)); } catch (_e) {}
+    renderCharTabs();
+    syncAllFromState();
+    const host = document.getElementById("char-tabs");
+    if (host) host.scrollLeft = host.scrollWidth;
+    if (toastMsg) showToast(toastMsg, "success");
+  }
+
+  function requestCloseTab(tabId) {
+    if (!WORKSPACE) return;
+    const tab = WORKSPACE.tabs.find((t) => t.id === tabId);
+    if (!tab) return;
+    const liveState = (!sharedMode && tab.id === WORKSPACE.activeId && STATE) ? STATE : tab.state;
+    if (isStateBlank(liveState)) {
+      closeTabConfirmed(tabId);
+      return;
+    }
+    pendingCloseTabId = tabId;
+    const name = ((liveState.fields && liveState.fields.name) || "").trim() || "Untitled Sheet";
+    const titleEl = document.getElementById("close-tab-modal-title");
+    const bodyEl = document.getElementById("close-tab-modal-body");
+    if (titleEl) titleEl.textContent = "Close Tab \"" + name + "\"?";
+    if (bodyEl) {
+      bodyEl.textContent = "This will permanently remove \"" + name + "\" from your local browser tabs. Export a PDF or Backup All Tabs first if you want to keep a copy.";
+    }
+    const modal = document.getElementById("close-tab-modal");
+    const cancelBtn = document.getElementById("btn-close-tab-cancel");
+    if (modal) {
+      modal.classList.remove("hidden");
+      if (cancelBtn) cancelBtn.focus();
+    }
+  }
+
+  async function closeTabConfirmed(tabId) {
+    if (!WORKSPACE) return;
+    const idx = WORKSPACE.tabs.findIndex((t) => t.id === tabId);
+    if (idx === -1) return;
+    const wasActive = !sharedMode && WORKSPACE.activeId === tabId;
+    WORKSPACE.tabs.splice(idx, 1);
+    await idbDeleteImages(tabId);
+
+    if (WORKSPACE.tabs.length === 0) {
+      const fresh = makeEmptyState(DATA);
+      const id = makeTabId();
+      WORKSPACE.tabs.push({ id, updatedAt: Date.now(), state: stripImagesForLocal(fresh) });
+      WORKSPACE.activeId = id;
+      if (!sharedMode) {
+        STATE = fresh;
+        syncAllFromState();
+      }
+    } else if (wasActive) {
+      const nextTab = WORKSPACE.tabs[Math.min(idx, WORKSPACE.tabs.length - 1)];
+      WORKSPACE.activeId = nextTab.id;
+      const loaded = migrateLoadedState(cloneState(nextTab.state), DATA);
+      const idbImgs = await idbGetImages(nextTab.id);
+      if (idbImgs) {
+        loaded.images.relationship_map = idbImgs.relationship_map || "";
+        loaded.images.character_sketch = idbImgs.character_sketch || "";
+      }
+      STATE = loaded;
+      syncAllFromState();
+    }
+
+    try { localStorage.setItem(WORKSPACE_KEY, JSON.stringify(WORKSPACE)); } catch (_e) {}
+    renderCharTabs();
+  }
+
+  async function enterSharedPreview(payload) {
+    try {
+      const rawJson = await decompressTextFromUrl(payload);
+      const parsed = JSON.parse(rawJson);
+      const sharedState = shareDeltaToState(parsed);
+      if (!sharedMode) {
+        clearTimeout(saveTimer);
+        persistWorkspaceNow();
+      }
+      sharedMode = true;
+      STATE = sharedState;
+      const sb = document.getElementById("shared-banner");
+      if (sb) sb.classList.remove("hidden");
+      updateSharedBannerTitle();
+      renderCharTabs();
+      syncAllFromState();
+      showToast("Opened shared sheet in safe preview mode.", "success");
+    } catch (err) {
+      console.error(err);
+      showToast("Could not open share link: " + (err.message || "invalid link"), "error");
+      clearShareHash();
+    }
+  }
+
+  async function exitSharedPreview() {
+    if (!sharedMode) return;
+    sharedMode = false;
+    clearShareHash();
+    const sb = document.getElementById("shared-banner");
+    if (sb) sb.classList.add("hidden");
+    const active = getActiveTab();
+    if (active) {
+      const loaded = migrateLoadedState(cloneState(active.state), DATA);
+      const idbImgs = await idbGetImages(active.id);
+      if (idbImgs) {
+        loaded.images.relationship_map = idbImgs.relationship_map || "";
+        loaded.images.character_sketch = idbImgs.character_sketch || "";
+      }
+      STATE = loaded;
+    } else {
+      STATE = makeEmptyState(DATA);
+    }
+    renderCharTabs();
+    syncAllFromState();
+    showToast("Returned to your saved tabs.");
+  }
+
+  async function openWorkspaceBackupModal(parsed) {
+    if (!parsed || parsed.type !== "mbn_workspace_backup" || !Array.isArray(parsed.tabs) || !parsed.tabs.length) {
+      showToast("Invalid MBN workspace backup file.", "error");
+      return;
+    }
+    pendingRestoreBackup = parsed;
+    const names = parsed.tabs
+      .map((t) => ((t && t.state && t.state.fields && t.state.fields.name) || "").trim() || "Untitled Sheet")
+      .slice(0, 5);
+    const suffix = parsed.tabs.length > 5 ? ", +" + (parsed.tabs.length - 5) + " more" : "";
+    const bodyEl = document.getElementById("restore-modal-body");
+    if (bodyEl) {
+      bodyEl.textContent = "Found " + parsed.tabs.length + " character " + (parsed.tabs.length === 1 ? "tab" : "tabs") +
+        " (" + names.join(", ") + suffix + "). Add them alongside your current tabs, or replace all current tabs?";
+    }
+    const modal = document.getElementById("restore-modal");
+    const mergeBtn = document.getElementById("btn-restore-merge");
+    if (modal) {
+      modal.classList.remove("hidden");
+      if (mergeBtn) mergeBtn.focus();
+    }
+  }
+
+  async function applyWorkspaceRestore(replaceAll) {
+    const backup = pendingRestoreBackup;
+    pendingRestoreBackup = null;
+    if (!backup || !Array.isArray(backup.tabs) || !backup.tabs.length) return;
+
+    if (sharedMode) {
+      sharedMode = false;
+      clearShareHash();
+      const sb = document.getElementById("shared-banner");
+      if (sb) sb.classList.add("hidden");
+    } else {
+      clearTimeout(saveTimer);
+      persistWorkspaceNow();
+    }
+
+    if (replaceAll) {
+      await idbClearImages();
+      WORKSPACE.tabs = [];
+    }
+
+    let targetActiveId = null;
+    const firstNewIdList = [];
+    for (const entry of backup.tabs) {
+      if (!entry || !entry.state) continue;
+      const migrated = migrateLoadedState(cloneState(entry.state), DATA);
+      const newId = makeTabId();
+      await idbSetImages(newId, migrated.images);
+      WORKSPACE.tabs.push({
+        id: newId,
+        updatedAt: entry.updatedAt || Date.now(),
+        state: stripImagesForLocal(migrated),
+      });
+      firstNewIdList.push(newId);
+      if (replaceAll && entry.id && entry.id === backup.activeId) {
+        targetActiveId = newId;
+      }
+    }
+
+    if (!WORKSPACE.tabs.length) {
+      const fresh = makeEmptyState(DATA);
+      const id = makeTabId();
+      WORKSPACE.tabs.push({ id, updatedAt: Date.now(), state: stripImagesForLocal(fresh) });
+      targetActiveId = id;
+    }
+
+    WORKSPACE.activeId = targetActiveId || firstNewIdList[0] || WORKSPACE.tabs[0].id;
+    const active = getActiveTab();
+    const loaded = migrateLoadedState(cloneState(active.state), DATA);
+    const idbImgs = await idbGetImages(active.id);
+    if (idbImgs) {
+      loaded.images.relationship_map = idbImgs.relationship_map || "";
+      loaded.images.character_sketch = idbImgs.character_sketch || "";
+    }
+    STATE = loaded;
+    try { localStorage.setItem(WORKSPACE_KEY, JSON.stringify(WORKSPACE)); } catch (_e) {}
+    renderCharTabs();
+    syncAllFromState();
+    showToast(
+      (replaceAll ? "Restored " : "Added ") + firstNewIdList.length + " character " + (firstNewIdList.length === 1 ? "tab" : "tabs") + " from backup.",
+      "success"
+    );
+  }
+
+  async function loadInitialWorkspace() {
+    let ws = null;
+    try {
+      const rawWs = localStorage.getItem(WORKSPACE_KEY);
+      if (rawWs) {
+        const parsed = JSON.parse(rawWs);
+        if (parsed && Array.isArray(parsed.tabs) && parsed.tabs.length) {
+          ws = parsed;
+        }
+      }
+    } catch (_e) {}
+
+    if (!ws) {
+      // Auto-migrate existing single-sheet v2/v1 autosave into Tab 1 (preserving any saved images into IndexedDB!)
+      let initial = makeEmptyState(DATA);
+      try {
+        const legacyRaw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem(LEGACY_STORAGE_KEY);
+        if (legacyRaw) {
+          initial = migrateLoadedState(JSON.parse(legacyRaw), DATA);
+        }
+      } catch (_e) {}
+      const id = makeTabId();
+      await idbSetImages(id, initial.images);
+      ws = {
+        version: 3,
+        activeId: id,
+        tabs: [{ id, updatedAt: Date.now(), state: stripImagesForLocal(initial) }],
+      };
+      try { localStorage.setItem(WORKSPACE_KEY, JSON.stringify(ws)); } catch (_e) {}
+    }
+
+    WORKSPACE = ws;
+    const active = getActiveTab();
+    const loaded = migrateLoadedState(cloneState(active.state), DATA);
+    const idbImgs = await idbGetImages(active.id);
+    if (idbImgs) {
+      loaded.images.relationship_map = idbImgs.relationship_map || loaded.images.relationship_map || "";
+      loaded.images.character_sketch = idbImgs.character_sketch || loaded.images.character_sketch || "";
+    }
+    STATE = loaded;
   }
 
   function makeEmptyState(data) {
@@ -1178,6 +1819,8 @@
       }
     }
     updateClanBaneUI(clanKey, committed || !rawClan.trim());
+    if (sharedMode) updateSharedBannerTitle();
+    else renderCharTabs();
   }
 
   function onFlawChanged(idx, val) {
@@ -2579,6 +3222,10 @@
     inputEl.addEventListener("input", () => {
       STATE.fields[fieldKey] = inputEl.value;
       scheduleSave();
+      if (fieldKey === "name") {
+        if (sharedMode) updateSharedBannerTitle();
+        else renderCharTabs();
+      }
       if (fieldKey.endsWith("_spec") || fieldKey.startsWith("touchstone_")) {
         updateCCGuide();
       }
@@ -3332,6 +3979,9 @@
       lastTraitKey["flaw_" + i] = "";
       applyTraitDotsUI("f", "flaw_" + i, "flaw_" + i + "_dot", 5, STATE.fields["flaw_" + i] || "", true);
     }
+    const tc = hasTwiceCursed();
+    lastTwiceCursed = tc;
+    document.getElementById("badge-twice-cursed").classList.toggle("hidden", !tc);
 
     // Loresheets
     for (let b = 1; b <= 4; b++) {
@@ -3362,8 +4012,15 @@
 
     // Disciplines & Rituals/Ceremonies/Formulae
     for (let d = 1; d <= 12; d++) {
-      lastDiscPerBlock[d] = "";
-      applyDisciplineUI(d, STATE.fields["discipline_" + d] || "", false, true);
+      const dVal = STATE.fields["discipline_" + d] || "";
+      lastDiscPerBlock[d] = dVal ? "" : "__reset__";
+      applyDisciplineUI(d, dVal, true, true);
+      if (!dVal) {
+        for (let lvl = 1; lvl <= 5; lvl++) {
+          const pc = combos["discipline_" + d + "_power_" + lvl];
+          if (pc) pc.setTooltip("");
+        }
+      }
     }
     syncRitualChoicesUI(true);
     for (let slot = 1; slot <= 20; slot++) {
@@ -3375,8 +4032,10 @@
     syncVisualPreview("relationship_map");
     syncVisualPreview("character_sketch");
     lastResBonus = getResilienceBonus();
+    const humCount = (STATE.boxes.humanity || []).filter(Boolean).length;
     document.getElementById("pill-bp").textContent = "BP " + (STATE.dots.blood_potency || 0);
-    document.getElementById("pill-humanity").textContent = (STATE.boxes.humanity || []).filter(Boolean).length;
+    document.getElementById("pill-humanity").textContent = humCount;
+    syncHumanityTenetsUI(humCount);
     document.getElementById("pill-hunger").textContent = (STATE.boxes.hunger || []).filter(Boolean).length;
     updateHealthPill();
     updateWillpowerPill();
@@ -3467,7 +4126,234 @@
     document.getElementById("btn-export-pdf").addEventListener("click", doExportPdf);
     document.getElementById("btn-export-pdf-bottom").addEventListener("click", doExportPdf);
 
-    // Save JSON
+    // Character Tabs Bar: + New Sheet
+    const btnNewTab = document.getElementById("btn-new-tab");
+    if (btnNewTab) {
+      btnNewTab.addEventListener("click", () => {
+        createNewTab(null, "Opened a new blank character tab.");
+      });
+    }
+
+    // Shared Preview Banner actions
+    const btnSharedSave = document.getElementById("btn-shared-save-tab");
+    if (btnSharedSave) {
+      btnSharedSave.addEventListener("click", () => {
+        createNewTab(STATE, "Saved shared sheet as a new tab.");
+      });
+    }
+    const btnSharedReturn = document.getElementById("btn-shared-return");
+    if (btnSharedReturn) {
+      btnSharedReturn.addEventListener("click", () => {
+        exitSharedPreview();
+      });
+    }
+
+    // Copy Share Link (URL hash #s=..., safe preview for recipients)
+    const shareModal = document.getElementById("share-modal");
+    const shareInput = document.getElementById("share-link-input");
+    const shareBody = document.getElementById("share-modal-body");
+    const shareClose = document.getElementById("btn-share-close");
+    const shareCopyAgain = document.getElementById("btn-share-copy-again");
+
+    const closeShareModal = () => {
+      if (shareModal) shareModal.classList.add("hidden");
+    };
+    const copyTextToClipboard = async (text) => {
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(text);
+          return true;
+        }
+      } catch (_e) {}
+      try {
+        const ta = el("textarea", { style: "position:fixed;opacity:0;pointer-events:none;" });
+        ta.value = text;
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        const ok = document.execCommand("copy");
+        ta.remove();
+        return !!ok;
+      } catch (_e) {
+        return false;
+      }
+    };
+
+    const btnShare = document.getElementById("btn-share-link");
+    if (btnShare) {
+      btnShare.addEventListener("click", async () => {
+        try {
+          const url = await buildShareUrl(STATE);
+          const hasImgs = !!(STATE.images && (STATE.images.relationship_map || STATE.images.character_sketch));
+          const copied = await copyTextToClipboard(url);
+          if (copied) {
+            showToast(
+              hasImgs
+                ? "Share link copied! (Note: Page 4 images are not included in links.)"
+                : "Share link copied! Opening it won't overwrite anyone's saved tabs.",
+              "success"
+            );
+          } else if (shareModal && shareInput) {
+            shareInput.value = url;
+            if (shareBody) {
+              shareBody.textContent = hasImgs
+                ? "Copy the link below. Recipients view it in safe preview mode without overwriting their own tabs. (Page 4 images are not included in share links.)"
+                : "Copy the link below. Recipients view it in safe preview mode without overwriting their own tabs.";
+            }
+            shareModal.classList.remove("hidden");
+            shareInput.focus();
+            shareInput.select();
+          }
+        } catch (err) {
+          console.error(err);
+          showToast("Could not create share link: " + (err.message || err), "error");
+        }
+      });
+    }
+    if (shareClose) shareClose.addEventListener("click", closeShareModal);
+    if (shareModal) {
+      shareModal.addEventListener("click", (e) => {
+        if (e.target === shareModal) closeShareModal();
+      });
+    }
+    if (shareCopyAgain && shareInput) {
+      shareCopyAgain.addEventListener("click", async () => {
+        const ok = await copyTextToClipboard(shareInput.value);
+        if (ok) {
+          showToast("Share link copied to clipboard.", "success");
+          closeShareModal();
+        } else {
+          shareInput.focus();
+          shareInput.select();
+        }
+      });
+    }
+
+    // Backup All Tabs (single restore JSON containing every tab + IndexedDB portraits/maps)
+    const btnBackupWs = document.getElementById("btn-backup-workspace");
+    if (btnBackupWs) {
+      btnBackupWs.addEventListener("click", async () => {
+        try {
+          if (!sharedMode) {
+            clearTimeout(saveTimer);
+            persistWorkspaceNow();
+          }
+          const fullTabs = [];
+          for (const tab of WORKSPACE.tabs) {
+            const st = (!sharedMode && tab.id === WORKSPACE.activeId && STATE)
+              ? cloneState(STATE)
+              : migrateLoadedState(cloneState(tab.state), DATA);
+            if (!st.images || (!st.images.relationship_map && !st.images.character_sketch)) {
+              const imgs = await idbGetImages(tab.id);
+              if (imgs) {
+                st.images = {
+                  relationship_map: imgs.relationship_map || "",
+                  character_sketch: imgs.character_sketch || "",
+                };
+              }
+            }
+            fullTabs.push({
+              id: tab.id,
+              updatedAt: tab.updatedAt || Date.now(),
+              state: st,
+            });
+          }
+          const backupObj = {
+            type: "mbn_workspace_backup",
+            version: 1,
+            exportedAt: new Date().toISOString(),
+            activeId: WORKSPACE.activeId,
+            tabs: fullTabs,
+          };
+          const now = new Date();
+          const dd = String(now.getDate()).padStart(2, "0");
+          const mm = String(now.getMonth() + 1).padStart(2, "0");
+          const yy = String(now.getFullYear()).slice(-2);
+          const blob = new Blob([JSON.stringify(backupObj, null, 2)], { type: "application/json" });
+          const url = URL.createObjectURL(blob);
+          const a = el("a", {
+            href: url,
+            download: "Montreal By Night - All Tabs Backup - " + dd + "-" + mm + "-" + yy + ".json",
+          });
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 4000);
+          showToast("Saved backup of all " + fullTabs.length + " character " + (fullTabs.length === 1 ? "tab" : "tabs") + ".", "success");
+        } catch (err) {
+          console.error(err);
+          showToast("Could not create backup: " + (err.message || err), "error");
+        }
+      });
+    }
+
+    // Restore All Tabs Modal & File Input
+    const fileRestoreWs = document.getElementById("file-restore-workspace");
+    const btnRestoreWs = document.getElementById("btn-restore-workspace");
+    const restoreModal = document.getElementById("restore-modal");
+    const restoreCancel = document.getElementById("btn-restore-cancel");
+    const restoreMerge = document.getElementById("btn-restore-merge");
+    const restoreReplace = document.getElementById("btn-restore-replace");
+
+    const closeRestoreModal = () => {
+      pendingRestoreBackup = null;
+      if (restoreModal) restoreModal.classList.add("hidden");
+    };
+
+    if (btnRestoreWs && fileRestoreWs) {
+      btnRestoreWs.addEventListener("click", () => fileRestoreWs.click());
+      fileRestoreWs.addEventListener("change", () => {
+        const f = fileRestoreWs.files && fileRestoreWs.files[0];
+        if (!f) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          try {
+            const parsed = JSON.parse(reader.result);
+            if (parsed && parsed.type === "mbn_workspace_backup" && Array.isArray(parsed.tabs)) {
+              openWorkspaceBackupModal(parsed);
+            } else if (parsed && typeof parsed === "object" && parsed.fields) {
+              // Convenient fallback if someone picks a single-character JSON here
+              const loaded = migrateLoadedState(parsed, DATA);
+              if (sharedMode || !isStateBlank(STATE)) {
+                createNewTab(loaded, "Opened character JSON in a new tab.");
+              } else {
+                STATE = loaded;
+                syncAllFromState();
+                persistWorkspaceNow();
+                renderCharTabs();
+                showToast("Loaded character sheet from JSON.", "success");
+              }
+            } else {
+              throw new Error("File is not an MBN backup or character sheet JSON.");
+            }
+          } catch (err) {
+            showToast("Could not restore backup: " + err.message, "error");
+          }
+        };
+        reader.readAsText(f);
+        fileRestoreWs.value = "";
+      });
+    }
+    if (restoreCancel) restoreCancel.addEventListener("click", closeRestoreModal);
+    if (restoreModal) {
+      restoreModal.addEventListener("click", (e) => {
+        if (e.target === restoreModal) closeRestoreModal();
+      });
+    }
+    if (restoreMerge) {
+      restoreMerge.addEventListener("click", () => {
+        if (restoreModal) restoreModal.classList.add("hidden");
+        applyWorkspaceRestore(false);
+      });
+    }
+    if (restoreReplace) {
+      restoreReplace.addEventListener("click", () => {
+        if (restoreModal) restoreModal.classList.add("hidden");
+        applyWorkspaceRestore(true);
+      });
+    }
+
+    // Save JSON (single active sheet)
     document.getElementById("btn-save-json").addEventListener("click", () => {
       const blob = new Blob([JSON.stringify(STATE, null, 2)], { type: "application/json" });
       const url = URL.createObjectURL(blob);
@@ -3479,7 +4365,7 @@
       showToast("Saved sheet JSON file.", "success");
     });
 
-    // Load JSON (supports v1 & v2 files)
+    // Load JSON (supports v1 & v2 sheets, opens in new tab if active sheet has data; also detects workspace backups)
     const fileJson = document.getElementById("file-load-json");
     document.getElementById("btn-load-json").addEventListener("click", () => fileJson.click());
     fileJson.addEventListener("change", () => {
@@ -3489,13 +4375,23 @@
       reader.onload = () => {
         try {
           const parsed = JSON.parse(reader.result);
+          if (parsed && parsed.type === "mbn_workspace_backup" && Array.isArray(parsed.tabs)) {
+            openWorkspaceBackupModal(parsed);
+            return;
+          }
           if (!parsed || typeof parsed !== "object" || !parsed.fields) {
             throw new Error("Invalid MBN sheet JSON file.");
           }
-          STATE = migrateLoadedState(parsed, DATA);
-          syncAllFromState();
-          scheduleSave();
-          showToast("Loaded character sheet from JSON.", "success");
+          const loaded = migrateLoadedState(parsed, DATA);
+          if (sharedMode || !isStateBlank(STATE)) {
+            createNewTab(loaded, "Opened character JSON in a new tab.");
+          } else {
+            STATE = loaded;
+            syncAllFromState();
+            persistWorkspaceNow();
+            renderCharTabs();
+            showToast("Loaded character sheet from JSON.", "success");
+          }
         } catch (err) {
           showToast("Could not load JSON: " + err.message, "error");
         }
@@ -3504,7 +4400,7 @@
       fileJson.value = "";
     });
 
-    // Import Editable PDF (supports modern & legacy PDFs)
+    // Import Editable PDF (opens in new tab if active sheet has data)
     const filePdf = document.getElementById("file-import-pdf");
     document.getElementById("btn-import-pdf").addEventListener("click", () => filePdf.click());
     filePdf.addEventListener("change", async () => {
@@ -3513,10 +4409,16 @@
       try {
         const buf = await f.arrayBuffer();
         const imported = await window.MBNPdfBridge.importSheetFromPdf(buf, DATA);
-        STATE = migrateLoadedState(imported, DATA);
-        syncAllFromState();
-        scheduleSave();
-        showToast("Imported character data from PDF.", "success");
+        const loaded = migrateLoadedState(imported, DATA);
+        if (sharedMode || !isStateBlank(STATE)) {
+          await createNewTab(loaded, "Imported PDF into a new character tab.");
+        } else {
+          STATE = loaded;
+          syncAllFromState();
+          persistWorkspaceNow();
+          renderCharTabs();
+          showToast("Imported character data from PDF.", "success");
+        }
       } catch (err) {
         console.error(err);
         showToast(err.message || "Could not import PDF.", "error");
@@ -3524,7 +4426,32 @@
       filePdf.value = "";
     });
 
-    // Reset (custom confirmation modal so accidental clicks never wipe a sheet)
+    // Close Tab Modal
+    const closeTabModal = document.getElementById("close-tab-modal");
+    const closeTabCancel = document.getElementById("btn-close-tab-cancel");
+    const closeTabConfirm = document.getElementById("btn-close-tab-confirm");
+    const dismissCloseTabModal = () => {
+      pendingCloseTabId = null;
+      if (closeTabModal) closeTabModal.classList.add("hidden");
+    };
+    if (closeTabCancel) closeTabCancel.addEventListener("click", dismissCloseTabModal);
+    if (closeTabModal) {
+      closeTabModal.addEventListener("click", (e) => {
+        if (e.target === closeTabModal) dismissCloseTabModal();
+      });
+    }
+    if (closeTabConfirm) {
+      closeTabConfirm.addEventListener("click", async () => {
+        const id = pendingCloseTabId;
+        dismissCloseTabModal();
+        if (id) {
+          await closeTabConfirmed(id);
+          showToast("Character tab closed.");
+        }
+      });
+    }
+
+    // Reset (custom confirmation modal; clears only this active sheet / tab)
     const resetModal = document.getElementById("reset-modal");
     const resetCancel = document.getElementById("btn-reset-cancel");
     const resetConfirm = document.getElementById("btn-reset-confirm");
@@ -3534,14 +4461,22 @@
     };
 
     document.getElementById("btn-reset").addEventListener("click", () => {
+      const resetBody = document.getElementById("reset-modal-body");
+      if (resetBody) {
+        resetBody.textContent = sharedMode
+          ? "This will clear the fields in this temporary shared preview. Your own saved tabs will not be affected."
+          : "This will clear all fields, dots, selections, and uploaded images on this tab back to a blank sheet. Your other tabs will not be affected.";
+      }
       if (resetModal) {
         resetModal.classList.remove("hidden");
         if (resetCancel) resetCancel.focus();
-      } else if (window.confirm("Reset the entire character sheet back to blank defaults?")) {
+      } else if (window.confirm("Reset this character sheet back to blank defaults?")) {
         STATE = makeEmptyState(DATA);
-        localStorage.removeItem(STORAGE_KEY);
-        localStorage.removeItem(LEGACY_STORAGE_KEY);
         syncAllFromState();
+        if (!sharedMode) {
+          persistWorkspaceNow();
+          renderCharTabs();
+        }
         showToast("Sheet reset to blank defaults.");
       }
     });
@@ -3552,21 +4487,48 @@
         if (e.target === resetModal) closeResetModal();
       });
     }
-    document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape" && resetModal && !resetModal.classList.contains("hidden")) {
-        closeResetModal();
-      }
-    });
     if (resetConfirm) {
       resetConfirm.addEventListener("click", () => {
         closeResetModal();
         STATE = makeEmptyState(DATA);
-        localStorage.removeItem(STORAGE_KEY);
-        localStorage.removeItem(LEGACY_STORAGE_KEY);
         syncAllFromState();
+        if (sharedMode) {
+          updateSharedBannerTitle();
+        } else {
+          persistWorkspaceNow();
+          renderCharTabs();
+        }
         showToast("Sheet reset to blank defaults.");
       });
     }
+
+    // Global Escape closes any open modal
+    document.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape") return;
+      if (resetModal && !resetModal.classList.contains("hidden")) closeResetModal();
+      if (closeTabModal && !closeTabModal.classList.contains("hidden")) dismissCloseTabModal();
+      if (restoreModal && !restoreModal.classList.contains("hidden")) closeRestoreModal();
+      if (shareModal && !shareModal.classList.contains("hidden")) closeShareModal();
+    });
+
+    // Flush any pending save before closing browser tab
+    window.addEventListener("beforeunload", () => {
+      if (!sharedMode && saveTimer) {
+        clearTimeout(saveTimer);
+        saveTimer = null;
+        persistWorkspaceNow();
+      }
+    });
+
+    // Support opening a new #s=... share link dynamically via hashchange
+    window.addEventListener("hashchange", () => {
+      const payload = getSharePayloadFromHash();
+      if (payload) {
+        enterSharedPreview(payload);
+      } else if (sharedMode) {
+        exitSharedPreview();
+      }
+    });
   }
 
   /* ---------- Bootstrap ---------- */
@@ -3577,13 +4539,7 @@
       if (!resp.ok) throw new Error("Could not load sheet_data.json (HTTP " + resp.status + ")");
       DATA = await resp.json();
 
-      // Restore autosaved state (auto-migrating from v1 if present)
-      try {
-        const saved = localStorage.getItem(STORAGE_KEY) || localStorage.getItem(LEGACY_STORAGE_KEY);
-        STATE = saved ? migrateLoadedState(JSON.parse(saved), DATA) : makeEmptyState(DATA);
-      } catch (_e) {
-        STATE = makeEmptyState(DATA);
-      }
+      await loadInitialWorkspace();
 
       try {
         const savedCC = localStorage.getItem(CC_GUIDE_KEY);
@@ -3600,7 +4556,14 @@
       mountPage4();
       wireToolbar();
       applyCCGuideVisibility();
-      syncAllFromState();
+
+      const sharePayload = getSharePayloadFromHash();
+      if (sharePayload) {
+        await enterSharedPreview(sharePayload);
+      } else {
+        renderCharTabs();
+        syncAllFromState();
+      }
       banner.classList.add("hidden");
     } catch (err) {
       console.error(err);

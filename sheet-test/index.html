@@ -51,16 +51,34 @@
         </button>
 
         <div class="btn-group util-bar">
+          <button type="button" class="btn btn-util btn-util-share" id="btn-share-link" title="Copy a shareable link to this character sheet (opening a link will not overwrite someone else's sheets)">Share Link</button>
+          <span class="util-sep" aria-hidden="true"></span>
           <button type="button" class="btn btn-util" id="btn-import-pdf" title="Import values from a previously exported editable MBN PDF">Import PDF</button>
           <span class="util-sep" aria-hidden="true"></span>
-          <button type="button" class="btn btn-util btn-util-muted" id="btn-save-json" title="Save sheet data as a .json file to edit later">Save JSON</button>
-          <button type="button" class="btn btn-util btn-util-muted" id="btn-load-json" title="Load a previously saved .json file">Load JSON</button>
+          <button type="button" class="btn btn-util btn-util-muted" id="btn-save-json" title="Save this character sheet as a .json file">Save JSON</button>
+          <button type="button" class="btn btn-util btn-util-muted" id="btn-load-json" title="Load a single character .json file (or full tabs backup)">Load JSON</button>
           <span class="util-sep" aria-hidden="true"></span>
-          <button type="button" class="btn btn-util btn-util-danger" id="btn-reset" title="Clear all fields and start a blank sheet">Reset</button>
+          <button type="button" class="btn btn-util btn-util-danger" id="btn-reset" title="Clear this sheet back to blank defaults">Reset</button>
         </div>
 
         <input type="file" id="file-load-json" accept=".json,application/json" hidden />
         <input type="file" id="file-import-pdf" accept=".pdf,application/pdf" hidden />
+        <input type="file" id="file-restore-workspace" accept=".json,application/json" hidden />
+      </div>
+    </div>
+
+    <!-- Local Character Sheet Tabs Bar -->
+    <div class="char-strip" id="char-strip">
+      <div class="char-strip-inner">
+        <div class="char-tabs-wrap">
+          <div class="char-tabs" id="char-tabs" role="tablist" aria-label="Saved character tabs"></div>
+          <button type="button" class="btn-new-tab" id="btn-new-tab" title="Open a new blank character sheet tab">+ New Sheet</button>
+        </div>
+        <div class="char-strip-actions">
+          <button type="button" class="btn btn-util btn-util-muted" id="btn-backup-workspace" title="Download a single backup JSON containing all open character tabs and images">Backup All Tabs</button>
+          <span class="util-sep" aria-hidden="true"></span>
+          <button type="button" class="btn btn-util btn-util-muted" id="btn-restore-workspace" title="Restore all character tabs from a full backup JSON file">Restore Tabs</button>
+        </div>
       </div>
     </div>
 
@@ -95,6 +113,19 @@
   <!-- Main Workspace -->
   <main class="container" id="app-main">
     <div class="loading-banner" id="loading-banner">Loading Montreal By Night sheet data...</div>
+
+    <!-- Isolated Shared Sheet Preview Banner -->
+    <div class="shared-banner hidden" id="shared-banner" role="region" aria-label="Shared character sheet preview">
+      <div class="shared-banner-info">
+        <span class="shared-badge">SHARED PREVIEW</span>
+        <strong class="shared-banner-title" id="shared-banner-title">Viewing shared sheet</strong>
+        <span class="shared-banner-sub">Your saved tabs are safe and autosave is paused.</span>
+      </div>
+      <div class="shared-banner-actions">
+        <button type="button" class="btn btn-sm btn-primary" id="btn-shared-save-tab">Save as New Tab</button>
+        <button type="button" class="btn btn-sm btn-secondary" id="btn-shared-return">Return to My Tabs</button>
+      </div>
+    </div>
 
     <!-- ==================== PAGE 1 ==================== -->
     <section class="sheet-page active" id="page-1" data-page="1">
@@ -470,10 +501,48 @@
   <div class="modal-backdrop hidden" id="reset-modal" role="dialog" aria-modal="true" aria-labelledby="reset-modal-title">
     <div class="modal-card">
       <h3 class="modal-title" id="reset-modal-title">Reset Character Sheet?</h3>
-      <p class="modal-body">This will clear all fields, dots, selections, and uploaded images back to a blank sheet and erase your local autosave. This cannot be undone.</p>
+      <p class="modal-body" id="reset-modal-body">This will clear all fields, dots, selections, and uploaded images on this tab back to a blank sheet. Your other tabs will not be affected.</p>
       <div class="modal-actions">
         <button type="button" class="btn btn-secondary" id="btn-reset-cancel">Cancel</button>
         <button type="button" class="btn btn-danger" id="btn-reset-confirm">Yes, Reset Sheet</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Close Tab Confirmation Modal -->
+  <div class="modal-backdrop hidden" id="close-tab-modal" role="dialog" aria-modal="true" aria-labelledby="close-tab-modal-title">
+    <div class="modal-card">
+      <h3 class="modal-title" id="close-tab-modal-title">Close Character Tab?</h3>
+      <p class="modal-body" id="close-tab-modal-body">This will permanently remove this character tab from your local browser storage. Export a PDF or Backup first if you want to keep it.</p>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-secondary" id="btn-close-tab-cancel">Cancel</button>
+        <button type="button" class="btn btn-danger" id="btn-close-tab-confirm">Yes, Close Tab</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Restore Workspace Backup Modal -->
+  <div class="modal-backdrop hidden" id="restore-modal" role="dialog" aria-modal="true" aria-labelledby="restore-modal-title">
+    <div class="modal-card">
+      <h3 class="modal-title" id="restore-modal-title">Restore Tabs Backup</h3>
+      <p class="modal-body" id="restore-modal-body">Choose how to restore the saved tabs from this backup file.</p>
+      <div class="modal-actions modal-actions-wrap">
+        <button type="button" class="btn btn-ghost btn-sm" id="btn-restore-cancel">Cancel</button>
+        <button type="button" class="btn btn-secondary btn-sm" id="btn-restore-merge">Add to Current Tabs</button>
+        <button type="button" class="btn btn-danger btn-sm" id="btn-restore-replace">Replace All Tabs</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Share Link Modal (Clipboard Fallback & Manual Copy) -->
+  <div class="modal-backdrop hidden" id="share-modal" role="dialog" aria-modal="true" aria-labelledby="share-modal-title">
+    <div class="modal-card">
+      <h3 class="modal-title" id="share-modal-title">Share Character Link</h3>
+      <p class="modal-body" id="share-modal-body">Anyone who opens this link will view this sheet in safe preview mode without overwriting their own saved tabs.</p>
+      <input type="text" id="share-link-input" class="share-link-input" readonly />
+      <div class="modal-actions">
+        <button type="button" class="btn btn-secondary btn-sm" id="btn-share-close">Close</button>
+        <button type="button" class="btn btn-primary btn-sm" id="btn-share-copy-again">Copy Link</button>
       </div>
     </div>
   </div>
