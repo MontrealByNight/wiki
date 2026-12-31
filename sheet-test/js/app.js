@@ -3134,7 +3134,7 @@
       ritMount.appendChild(colWrap);
     }
 
-    // 12 Blood Bonds / Vinculi (2 cols x 6 rows)
+    // 12 Blood Bonds (2 cols x 6 rows)
     const bbMount = document.getElementById("mount-blood-bonds");
     bbMount.innerHTML = "";
     for (let col = 0; col < 2; col++) {
