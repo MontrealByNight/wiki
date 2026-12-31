@@ -375,12 +375,63 @@
     }
   }
 
+  function extractSectName(rawSect) {
+    const s = String(rawSect || "").trim();
+    if (!s) return "";
+    if (s.toLowerCase().startsWith("click on the drop")) return "";
+    const idx = s.indexOf(":");
+    return idx > 0 ? s.slice(0, idx).trim() : s;
+  }
+
+  function getCharacterSummary(st) {
+    const f = (st && st.fields) || {};
+    return {
+      name: String(f.name || "").trim() || "Untitled Character",
+      player: String(f.concept || "").trim(),
+      clan: canonClan(f.clan || ""),
+      age: canonAge(f.age || ""),
+      sect: extractSectName(f.tenet_4_sect || ""),
+    };
+  }
+
+  function buildDiscordShareText(url, st) {
+    const info = getCharacterSummary(st);
+    const lines = [];
+    lines.push(info.player ? "**" + info.name + "** (Player: " + info.player + ")" : "**" + info.name + "**");
+    const meta = [];
+    if (info.clan) meta.push("**Clan:** " + info.clan);
+    if (info.age) meta.push("**Age:** " + info.age);
+    if (info.sect) meta.push("**Sect:** " + info.sect);
+    if (meta.length) lines.push(meta.join(" | "));
+    lines.push("[Open Character Sheet](" + url + ")");
+    return lines.join("\n");
+  }
+
   function updateSharedBannerTitle() {
     const titleEl = document.getElementById("shared-banner-title");
-    if (!titleEl || !STATE) return;
-    const cname = (STATE.fields.name || "").trim() || "Untitled Character";
-    const clan = canonClan(STATE.fields.clan);
-    titleEl.textContent = "Viewing shared sheet: " + cname + (clan ? " (" + clan + ")" : "");
+    const metaEl = document.getElementById("shared-banner-meta");
+    if (!STATE) return;
+    const info = getCharacterSummary(STATE);
+    if (titleEl) {
+      titleEl.textContent = info.name;
+    }
+    if (metaEl) {
+      metaEl.innerHTML = "";
+      const items = [
+        ["Player", info.player],
+        ["Clan", info.clan],
+        ["Age", info.age],
+        ["Sect", info.sect],
+      ];
+      for (const [lbl, val] of items) {
+        if (!val) continue;
+        metaEl.appendChild(el("span", { class: "shared-meta-pill" }, [
+          el("span", { class: "sm-lbl", text: lbl }),
+          el("span", { class: "sm-val", text: val }),
+        ]));
+      }
+      metaEl.classList.toggle("hidden", !metaEl.childNodes.length);
+    }
   }
 
   function renderCharTabs() {
@@ -1770,6 +1821,7 @@
     }
     if (ageChanged) {
       updateHumanityAuto();
+      if (sharedMode) updateSharedBannerTitle();
     }
   }
 
@@ -4153,9 +4205,9 @@
     inputEl.addEventListener("input", () => {
       STATE.fields[fieldKey] = inputEl.value;
       scheduleSave();
-      if (fieldKey === "name") {
+      if (fieldKey === "name" || fieldKey === "concept") {
         if (sharedMode) updateSharedBannerTitle();
-        else renderCharTabs();
+        else if (fieldKey === "name") renderCharTabs();
       }
       if (fieldKey.endsWith("_spec") || fieldKey.startsWith("touchstone_")) {
         updateCCGuide();
@@ -4275,6 +4327,7 @@
       placeholder: "Select Sect Tenet...",
       editable: false,
       items: simpleOptions(DATA.dropdowns.sect_tenet),
+      onChange: () => { if (sharedMode) updateSharedBannerTitle(); },
     });
     const t5Host = el("div");
     tenMount.appendChild(t5Host);
@@ -5095,12 +5148,15 @@
       });
     }
 
-    // Copy Share Link (URL hash #s=..., safe preview for recipients)
+    // Share Character Modal (Discord post preview + direct share link)
     const shareModal = document.getElementById("share-modal");
+    const sharePreviewCard = document.getElementById("share-preview-card");
+    const shareDiscordBox = document.getElementById("share-discord-preview");
     const shareInput = document.getElementById("share-link-input");
     const shareBody = document.getElementById("share-modal-body");
     const shareClose = document.getElementById("btn-share-close");
     const shareCopyAgain = document.getElementById("btn-share-copy-again");
+    const shareCopyDiscord = document.getElementById("btn-share-copy-discord");
 
     const closeShareModal = () => {
       if (shareModal) shareModal.classList.add("hidden");
@@ -5126,30 +5182,48 @@
       }
     };
 
+    const renderSharePreviewCard = (st) => {
+      if (!sharePreviewCard) return;
+      const info = getCharacterSummary(st);
+      sharePreviewCard.innerHTML = "";
+      sharePreviewCard.appendChild(el("div", { class: "share-preview-name", text: info.name }));
+      const grid = el("div", { class: "share-preview-grid" });
+      const rows = [
+        ["Player", info.player || "-", false],
+        ["Clan", info.clan || "-", true],
+        ["Age", info.age || "-", false],
+        ["Sect", info.sect || "-", true],
+      ];
+      for (const [lbl, val, isGold] of rows) {
+        grid.appendChild(el("div", { class: "share-preview-item" }, [
+          el("span", { class: "share-preview-lbl", text: lbl + ":" }),
+          el("span", { class: "share-preview-val" + (isGold && val !== "-" ? " is-gold" : ""), text: val }),
+        ]));
+      }
+      sharePreviewCard.appendChild(grid);
+    };
+
     const btnShare = document.getElementById("btn-share-link");
     if (btnShare) {
       btnShare.addEventListener("click", async () => {
         try {
           const url = await buildShareUrl(STATE);
+          const discordText = buildDiscordShareText(url, STATE);
           const hasImgs = !!(STATE.images && (STATE.images.relationship_map || STATE.images.character_sketch));
-          const copied = await copyTextToClipboard(url);
-          if (copied) {
-            showToast(
-              hasImgs
-                ? "Share link copied! (Note: Page 4 images are not included in links.)"
-                : "Share link copied! Opening it won't overwrite anyone's saved tabs.",
-              "success"
-            );
-          } else if (shareModal && shareInput) {
+          if (shareModal && shareInput) {
+            renderSharePreviewCard(STATE);
+            if (shareDiscordBox) shareDiscordBox.value = discordText;
             shareInput.value = url;
             if (shareBody) {
               shareBody.textContent = hasImgs
-                ? "Copy the link below. Recipients view it in safe preview mode without overwriting their own tabs. (Page 4 images are not included in share links.)"
-                : "Copy the link below. Recipients view it in safe preview mode without overwriting their own tabs.";
+                ? "Recipients view this sheet in safe preview mode without overwriting their own saved tabs. (Note: Page 4 images are not included in share links.)"
+                : "Recipients view this sheet in safe preview mode without overwriting their own saved tabs.";
             }
             shareModal.classList.remove("hidden");
-            shareInput.focus();
-            shareInput.select();
+            if (shareCopyDiscord) shareCopyDiscord.focus();
+          } else {
+            const copied = await copyTextToClipboard(discordText);
+            showToast(copied ? "Discord share post copied!" : "Could not copy share link.", copied ? "success" : "error");
           }
         } catch (err) {
           console.error(err);
@@ -5163,11 +5237,23 @@
         if (e.target === shareModal) closeShareModal();
       });
     }
+    if (shareCopyDiscord && shareDiscordBox) {
+      shareCopyDiscord.addEventListener("click", async () => {
+        const ok = await copyTextToClipboard(shareDiscordBox.value);
+        if (ok) {
+          showToast("Copied Discord post with character summary and sheet link!", "success");
+          closeShareModal();
+        } else {
+          shareDiscordBox.focus();
+          shareDiscordBox.select();
+        }
+      });
+    }
     if (shareCopyAgain && shareInput) {
       shareCopyAgain.addEventListener("click", async () => {
         const ok = await copyTextToClipboard(shareInput.value);
         if (ok) {
-          showToast("Share link copied to clipboard.", "success");
+          showToast("Direct share link copied to clipboard.", "success");
           closeShareModal();
         } else {
           shareInput.focus();
