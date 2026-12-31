@@ -2619,7 +2619,7 @@
       specLabel: "Persuasion (Seduction) or Subterfuge (Seduction)",
       discs: ["Fortitude", "Presence"],
       advDots: 2,
-      advLabel: "Looks: Beautiful 2",
+      advLabel: "Beautiful 2 (or upgrade to Stunning 4 for +2)",
       flawDots: 1,
       havenFlawDots: 0,
       flawLabel: "Enemy 1",
@@ -3427,6 +3427,11 @@
     }
 
     const alerts = [];
+    const hasBeautifulMerit = meritEntries.some((m) => m.lo.includes("beautiful") && m.dots > 0);
+    const hasStunningMerit = meritEntries.some((m) => m.lo.includes("stunning") && m.dots > 0);
+    if (hasBeautifulMerit && hasStunningMerit) {
+      alerts.push(ccAlert("Stunning replaces Beautiful (do not list both; Sirens only need Stunning at 4 dots to spend +2 on the upgrade).", "err"));
+    }
     for (const msg of ptCheck.advAlerts) {
       alerts.push(ccAlert(msg, freeAdvSpent > baseAdv ? "err" : "warn"));
     }
