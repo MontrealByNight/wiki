@@ -4188,6 +4188,7 @@
       id: "f-predator",
       field: "predator",
       placeholder: "Select Predator Type...",
+      editable: false,
       items: simpleOptions(DATA.dropdowns.predator),
       onChange: (val) => onPredatorChanged(val),
     });
