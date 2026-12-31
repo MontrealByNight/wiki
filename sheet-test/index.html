@@ -138,8 +138,11 @@
     <!-- Isolated Shared Sheet Preview Banner -->
     <div class="shared-banner hidden" id="shared-banner" role="region" aria-label="Shared character sheet preview">
       <div class="shared-banner-info">
-        <span class="shared-badge">SHARED PREVIEW</span>
-        <strong class="shared-banner-title" id="shared-banner-title">Viewing shared sheet</strong>
+        <div class="shared-banner-head">
+          <span class="shared-badge">SHARED PREVIEW</span>
+          <strong class="shared-banner-title" id="shared-banner-title">Viewing shared sheet</strong>
+        </div>
+        <div class="shared-meta-pills" id="shared-banner-meta"></div>
         <span class="shared-banner-sub">Your saved tabs are safe and autosave is paused.</span>
       </div>
       <div class="shared-banner-actions">
@@ -562,15 +565,24 @@
     </div>
   </div>
 
-  <!-- Share Link Modal (Clipboard Fallback & Manual Copy) -->
+  <!-- Share Character Modal (Discord Card + Raw Link) -->
   <div class="modal-backdrop hidden" id="share-modal" role="dialog" aria-modal="true" aria-labelledby="share-modal-title">
-    <div class="modal-card">
-      <h3 class="modal-title" id="share-modal-title">Share Character Link</h3>
-      <p class="modal-body" id="share-modal-body">Anyone who opens this link will view this sheet in safe preview mode without overwriting their own saved tabs.</p>
+    <div class="modal-card modal-card-wide">
+      <h3 class="modal-title" id="share-modal-title">Share Character Sheet</h3>
+      <p class="modal-body" id="share-modal-body">Recipients view this sheet in safe preview mode without overwriting their own saved tabs.</p>
+
+      <div class="share-preview-card" id="share-preview-card"></div>
+
+      <label class="share-field-label" for="share-discord-preview">Discord Post Preview</label>
+      <textarea id="share-discord-preview" class="share-discord-box" rows="3" readonly></textarea>
+
+      <label class="share-field-label" for="share-link-input">Direct Share Link</label>
       <input type="text" id="share-link-input" class="share-link-input" readonly />
-      <div class="modal-actions">
-        <button type="button" class="btn btn-secondary btn-sm" id="btn-share-close">Close</button>
-        <button type="button" class="btn btn-primary btn-sm" id="btn-share-copy-again">Copy Link</button>
+
+      <div class="modal-actions modal-actions-wrap">
+        <button type="button" class="btn btn-ghost btn-sm" id="btn-share-close">Close</button>
+        <button type="button" class="btn btn-secondary btn-sm" id="btn-share-copy-again">Copy Raw Link</button>
+        <button type="button" class="btn btn-primary btn-sm" id="btn-share-copy-discord">Copy for Discord</button>
       </div>
     </div>
   </div>
