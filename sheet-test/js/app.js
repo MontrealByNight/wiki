@@ -934,18 +934,43 @@
     return extraPrefix ? extraPrefix + " | " + dStr : dStr;
   }
 
+  function splitTraitCategory(rawName) {
+    const s = String(rawName || "").trim();
+    const comma = s.indexOf(",");
+    if (comma > 0) {
+      return {
+        cat: s.slice(0, comma).trim(),
+        name: s.slice(comma + 1).trim(),
+      };
+    }
+    return { cat: "", name: s };
+  }
+
   function buildTraitOptions(cat, baseArr, exclArr, clanKey) {
     const items = [];
-    for (const name of baseArr) {
-      items.push({ value: name, label: name, tag: formatDotBadge(cat, name, null) });
+    for (const rawName of baseArr) {
+      const parts = splitTraitCategory(rawName);
+      items.push({
+        value: parts.name,
+        label: parts.name,
+        catTag: parts.cat || null,
+        tag: formatDotBadge(cat, rawName, null),
+      });
     }
     for (const rule of exclArr) {
       if (traitAllowedForClan(rule, clanKey)) {
-        let prefix = null;
-        if (rule[1] === 1) {
-          prefix = rule[2].length === 1 ? rule[2][0] : "Clan";
+        const rawName = rule[0];
+        const parts = splitTraitCategory(rawName);
+        let catTag = parts.cat || null;
+        if (!catTag && rule[1] === 1) {
+          catTag = rule[2].length === 1 ? rule[2][0] : "Clan";
         }
-        items.push({ value: rule[0], label: rule[0], tag: formatDotBadge(cat, rule[0], prefix) });
+        items.push({
+          value: parts.name,
+          label: parts.name,
+          catTag,
+          tag: formatDotBadge(cat, rawName, null),
+        });
       }
     }
     items.sort((a, b) => a.label.toLowerCase().localeCompare(b.label.toLowerCase()));
@@ -955,10 +980,29 @@
   function isDisallowedTraitVal(val, exclArr, clanKey) {
     const s = String(val || "").trim().toLowerCase();
     if (!s) return false;
+    // First verify if any allowed exclusive rule matches this clean/full name (e.g. Clan Curse for Caitiff vs Thin-Blood)
+    for (const rule of exclArr) {
+      if (traitAllowedForClan(rule, clanKey)) {
+        const fullLo = rule[0].toLowerCase();
+        const bareLo = splitTraitCategory(rule[0]).name.toLowerCase();
+        if (
+          s === fullLo || (s.startsWith(fullLo) && matchBoundary(s, fullLo.length)) ||
+          s === bareLo || (s.startsWith(bareLo) && matchBoundary(s, bareLo.length))
+        ) {
+          return false;
+        }
+      }
+    }
     for (const rule of exclArr) {
       if (!traitAllowedForClan(rule, clanKey)) {
-        const nm = rule[0].toLowerCase();
-        if (s === nm || s.startsWith(nm)) return true;
+        const fullLo = rule[0].toLowerCase();
+        const bareLo = splitTraitCategory(rule[0]).name.toLowerCase();
+        if (
+          s === fullLo || (s.startsWith(fullLo) && matchBoundary(s, fullLo.length)) ||
+          s === bareLo || (s.startsWith(bareLo) && matchBoundary(s, bareLo.length))
+        ) {
+          return true;
+        }
       }
     }
     return false;
@@ -1001,6 +1045,16 @@
     if (!map) return "";
     if (Object.prototype.hasOwnProperty.call(map, s)) return s;
     const lo = s.toLowerCase();
+    // Disambiguate bare "Clan Curse" between Thin-Blooded (0 dots) and Caitiff (2 dots)
+    if (cat === "f" && (lo === "clan curse" || (lo.startsWith("clan curse") && matchBoundary(lo, 10)))) {
+      const ck = STATE ? canonClan(STATE.fields.clan) : "";
+      if (ck === "Thin-Blooded" && Object.prototype.hasOwnProperty.call(map, "Thin-Blood, Clan Curse")) {
+        return "Thin-Blood, Clan Curse";
+      }
+      if (Object.prototype.hasOwnProperty.call(map, "Caitiff, Clan Curse")) {
+        return "Caitiff, Clan Curse";
+      }
+    }
     let bestKey = "";
     let bestLen = 0;
     for (const k of Object.keys(map)) {
@@ -1023,6 +1077,23 @@
       }
     }
     return bestKey;
+  }
+
+  function getTraitCategory(cat, rawVal) {
+    const s = String(rawVal || "").trim();
+    if (!s) return "";
+    const key = resolveTraitKey(cat, s);
+    if (key) {
+      const c = splitTraitCategory(key).cat;
+      if (c) return c;
+    }
+    return splitTraitCategory(s).cat;
+  }
+
+  function isThinBloodTrait(cat, rawVal) {
+    const lo = String(rawVal || "").trim().toLowerCase();
+    if (!lo) return false;
+    return lo.startsWith("thin-blood,") || getTraitCategory(cat, rawVal).toLowerCase() === "thin-blood";
   }
 
   function bloodlineAllowedForClan(lsName, clanKey) {
@@ -1243,14 +1314,17 @@
           pendingHeader = it;
           continue;
         }
-        if (q && !it.label.toLowerCase().includes(q)) continue;
+        if (q && !it.label.toLowerCase().includes(q) && !(it.catTag && it.catTag.toLowerCase().includes(q))) continue;
         if (pendingHeader) {
           menu.appendChild(el("div", { class: "combo-opt is-header", text: pendingHeader.label }));
           pendingHeader = null;
         }
+        const badgeNodes = [];
+        if (it.catTag) badgeNodes.push(el("span", { class: "combo-cat", text: it.catTag }));
+        if (it.tag) badgeNodes.push(el("span", { class: "combo-tag", text: it.tag }));
         const row = el("div", { class: "combo-opt", role: "option" }, [
           el("span", { text: it.label }),
-          it.tag ? el("span", { class: "combo-tag", text: it.tag }) : null,
+          badgeNodes.length ? el("span", { class: "combo-badges" }, badgeNodes) : null,
         ]);
         const idx = filteredEntries.length;
         filteredEntries.push({ item: it, row });
@@ -2245,8 +2319,8 @@
       for (const s of DATA.config.skills[cat]) skills += STATE.dots["skill_" + s.toLowerCase().replace(/\s+/g, "_")] || 0;
     }
     for (let i = 1; i <= 7; i++) {
-      const mLo = String(STATE.fields["merit_" + i] || "").trim().toLowerCase();
-      if (!mLo.startsWith("thin-blood,")) {
+      const mVal = String(STATE.fields["merit_" + i] || "").trim();
+      if (!isThinBloodTrait("m", mVal)) {
         adv += STATE.dots["merit_" + i + "_dot"] || 0;
       }
     }
@@ -3056,8 +3130,8 @@
         havenFlawAlerts: [],
       };
     }
-    const sumMerits = (pred) => p2.merits.reduce((acc, m) => acc + (pred(m.lo) ? m.dots : 0), 0);
-    const sumFlaws = (pred) => p2.flaws.reduce((acc, f) => acc + (pred(f.lo) ? f.dots : 0), 0);
+    const sumMerits = (pred) => p2.merits.reduce((acc, m) => acc + (pred(m.lo, m.raw) ? m.dots : 0), 0);
+    const sumFlaws = (pred) => p2.flaws.reduce((acc, f) => acc + (pred(f.lo, f.raw) ? f.dots : 0), 0);
     const sumBg = (pred) => p2.bgAdvs.reduce((acc, b) => acc + (pred(b.lo) ? b.dots : 0), 0);
     const sumBgFlaws = (pred) => p2.bgFlaws.reduce((acc, b) => acc + (pred(b.lo) ? b.dots : 0), 0);
     const sumHavenFlaws = (pred) => p2.havenFlaws.reduce((acc, hf) => acc + (pred(hf.lo) ? hf.dots : 0), 0);
@@ -3124,7 +3198,7 @@
         break;
       case "Osiris": {
         advCovered = Math.min(3, fameDots + herdDots);
-        const osirisFlaws = enemyDots + sumFlaws((lo) => lo.startsWith("mythic,") || lo.includes("folkloric") || lo.includes("stalker"));
+        const osirisFlaws = enemyDots + sumFlaws((lo, raw) => getTraitCategory("f", raw).toLowerCase() === "mythic" || lo.startsWith("mythic,") || lo.includes("folkloric") || lo.includes("stalker"));
         flawCovered = Math.min(2, osirisFlaws);
         break;
       }
@@ -3210,23 +3284,23 @@
       const mVal = String(STATE.fields["merit_" + i] || "").trim();
       const mLo = mVal.toLowerCase();
       const md = STATE.dots["merit_" + i + "_dot"] || 0;
-      if (mLo.startsWith("thin-blood,")) {
+      if (isThinBloodTrait("m", mVal)) {
         tbMeritCount++;
       } else {
         meritDots += md;
-        if (mVal || md > 0) meritEntries.push({ lo: mLo, dots: md });
+        if (mVal || md > 0) meritEntries.push({ raw: mVal, lo: mLo, dots: md });
       }
 
       const fVal = String(STATE.fields["flaw_" + i] || "").trim();
       const fLo = fVal.toLowerCase();
       const fd = STATE.dots["flaw_" + i + "_dot"] || 0;
-      if (fLo.startsWith("thin-blood,")) {
+      if (isThinBloodTrait("f", fVal)) {
         tbFlawCount++;
       } else {
         flawDots += fd;
-        if (fVal || fd > 0) flawEntries.push({ lo: fLo, dots: fd });
+        if (fVal || fd > 0) flawEntries.push({ raw: fVal, lo: fLo, dots: fd });
       }
-      if (fLo.startsWith("archaic,") || fLo === "archaic" || fLo === "living in the past") {
+      if (getTraitCategory("f", fVal).toLowerCase() === "archaic" || fLo.startsWith("archaic,") || fLo === "archaic" || fLo === "living in the past") {
         hasArchaicFlaw = true;
       }
     }

@@ -1376,6 +1376,25 @@ textarea::placeholder {
   color: var(--gold);
 }
 
+.combo-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.combo-cat {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-size: 0.65rem;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(152, 148, 171, 0.12);
+  color: var(--text-muted);
+  border: 1px solid rgba(152, 148, 171, 0.28);
+  flex-shrink: 0;
+}
+
 .combo-tag {
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   font-size: 0.66rem;
