@@ -39,6 +39,7 @@
   let lastMortalClan = false;
   let lastRitMask = "";
   const lastDiscPerBlock = {};
+  const lastLoresheetPerBlock = {};
   const lastTraitKey = {};
   const lastRitualKey = {};
   const lastMobileHaven = {};
@@ -1319,6 +1320,19 @@
           menu.appendChild(el("div", { class: "combo-opt is-header", text: pendingHeader.label }));
           pendingHeader = null;
         }
+        if (it.isDisabled) {
+          const disabledBadges = [];
+          if (it.tag) disabledBadges.push(el("span", { class: "combo-tag", text: it.tag }));
+          if (it.disabledTag) disabledBadges.push(el("span", { class: "combo-banned-tag", text: it.disabledTag }));
+          const row = el("div", { class: "combo-opt is-disabled", role: "option", "aria-disabled": "true" }, [
+            el("span", { class: "combo-opt-strike", text: it.label }),
+            disabledBadges.length ? el("span", { class: "combo-badges" }, disabledBadges) : null,
+          ]);
+          row.addEventListener("mousedown", (e) => e.preventDefault());
+          menu.appendChild(row);
+          countSelectable++;
+          continue;
+        }
         const badgeNodes = [];
         if (it.catTag) badgeNodes.push(el("span", { class: "combo-cat", text: it.catTag }));
         if (it.tag) badgeNodes.push(el("span", { class: "combo-tag", text: it.tag }));
@@ -2156,58 +2170,77 @@
     }
   }
 
-  function applyLoresheetUI(blockIdx, chosenName, allowClear, preserveExisting) {
+  function buildLoresheetPowerOptions(blockIdx, chosenName) {
     const cat = blockIdx === 4 ? "bloodline" : "general";
     const key = String(chosenName || "").trim();
     const rows = key && DATA.loresheets[cat] ? DATA.loresheets[cat][key] : null;
+    if (!rows) return [];
+    const items = [];
+    for (let i = 0; i < rows.length; i++) {
+      const p = rows[i];
+      if (!p) continue;
+      const tier = i + 1;
+      if (p[1] === 1) {
+        items.push({
+          value: p[0],
+          label: p[0],
+          tag: tier + "\u25CF",
+          isDisabled: true,
+          disabledTag: "BANNED POWER",
+        });
+      } else {
+        items.push({
+          value: p[0],
+          label: p[0],
+          tag: tier + "\u25CF",
+        });
+      }
+    }
+    return items;
+  }
+
+  function applyLoresheetUI(blockIdx, chosenName, allowClear, preserveExisting) {
+    const key = String(chosenName || "").trim();
+    const prevKey = lastLoresheetPerBlock[blockIdx] || "";
+    const changed = key !== prevKey;
+    const opts = buildLoresheetPowerOptions(blockIdx, key);
 
     for (let r = 1; r <= 5; r++) {
-      const dom = lsRowDom[blockIdx + "_" + r];
-      const fieldKey = "loresheet_" + blockIdx + "_entry_" + r;
-      const dotKey = fieldKey + "_dot";
+      const entryKey = "loresheet_" + blockIdx + "_entry_" + r;
+      const dotKey = entryKey + "_dot";
+      const ec = combos[entryKey];
+      if (ec) ec.setItems(opts);
 
-      if (!key) {
-        if (allowClear && !preserveExisting) {
-          STATE.fields[fieldKey] = "";
-          dom.input.value = "";
-          dotControls[dotKey].setValue(0);
-        }
-        dom.input.classList.remove("hidden");
-        dom.bannedBox.classList.add("hidden");
-        dotControls[dotKey].setDisabled(false);
-        continue;
+      if (!preserveExisting && ((changed && prevKey) || (!key && allowClear))) {
+        if (ec) ec.setValue("");
+        else STATE.fields[entryKey] = "";
+        if (dotControls[dotKey]) dotControls[dotKey].setValue(0);
       }
+    }
 
-      if (!rows) {
-        dom.input.classList.remove("hidden");
-        dom.bannedBox.classList.add("hidden");
-        dotControls[dotKey].setDisabled(false);
-        continue;
-      }
+    if (key || allowClear || preserveExisting) {
+      lastLoresheetPerBlock[blockIdx] = key;
+    }
+  }
 
-      const p = rows[r - 1];
-      if (p[1] === 1) {
-        const fullTxt = p[0] + " - BANNED POWER";
-        STATE.fields[fieldKey] = fullTxt;
-        dom.input.value = fullTxt;
-        dom.input.classList.add("hidden");
-        dom.bannedName.textContent = p[0];
-        dom.bannedBox.classList.remove("hidden");
-        dotControls[dotKey].setValue(0);
-        dotControls[dotKey].setDisabled(true);
-      } else {
-        if (!preserveExisting) {
-          STATE.fields[fieldKey] = p[0];
-          dom.input.value = p[0];
-        } else if (!STATE.fields[fieldKey]) {
-          STATE.fields[fieldKey] = p[0];
-          dom.input.value = p[0];
-        } else {
-          dom.input.value = STATE.fields[fieldKey];
-        }
-        dom.input.classList.remove("hidden");
-        dom.bannedBox.classList.add("hidden");
-        dotControls[dotKey].setDisabled(false);
+  function onLoresheetEntryChanged(blockIdx, rowIdx, rawVal) {
+    const entryKey = "loresheet_" + blockIdx + "_entry_" + rowIdx;
+    const dotKey = entryKey + "_dot";
+    const s = String(rawVal || "").trim();
+    if (!s) {
+      if (dotControls[dotKey]) dotControls[dotKey].setValue(0);
+      return;
+    }
+    const cat = blockIdx === 4 ? "bloodline" : "general";
+    const lsKey = String(STATE.fields["loresheet_" + blockIdx + "_name"] || "").trim();
+    const rows = lsKey && DATA.loresheets[cat] ? DATA.loresheets[cat][lsKey] : null;
+    if (!rows) return;
+    const lo = s.toLowerCase();
+    for (let i = 0; i < rows.length; i++) {
+      const p = rows[i];
+      if (p && p[1] !== 1 && String(p[0] || "").toLowerCase() === lo) {
+        if (dotControls[dotKey]) dotControls[dotKey].setValue(i + 1);
+        return;
       }
     }
   }
@@ -3362,8 +3395,8 @@
         if (d > 0) {
           anyDots = true;
           lsDots += d;
-          if (r === 3) hasTier3 = true;
-          if (r >= 4) highTierLs = true;
+          if (d === 3) hasTier3 = true;
+          if (d >= 4) highTierLs = true;
         }
       }
       if (b <= 3 && (name || anyDots)) genLsCount++;
@@ -4021,23 +4054,17 @@
 
       for (let r = 1; r <= 5; r++) {
         const entryKey = "loresheet_" + b + "_entry_" + r;
-        const inp = el("input", { type: "text", "data-field": entryKey, placeholder: "Tier " + r + " power" });
-        bindTextInput(inp, entryKey);
-
-        const bannedName = el("span", { class: "ls-banned-name" });
-        const bannedBox = el("div", { class: "ls-banned-box hidden" }, [
-          bannedName,
-          el("span", { class: "ls-banned-tag", text: "BANNED POWER" }),
-        ]);
-
+        const pHost = el("div");
         const dotsHost = el("div");
-        blk.appendChild(el("div", { class: "ls-power-row" }, [
-          el("span", { class: "ls-tier-num", text: String(r) }),
-          el("div", {}, [inp, bannedBox]),
-          dotsHost,
-        ]));
+        blk.appendChild(el("div", { class: "ls-power-row" }, [pHost, dotsHost]));
+        createCombobox(pHost, {
+          field: entryKey,
+          placeholder: "Select power " + r + "...",
+          items: [],
+          emptyText: "Select a Loresheet above first",
+          onChange: (val) => onLoresheetEntryChanged(b, r, val),
+        });
         createDots(dotsHost, entryKey + "_dot", 5);
-        lsRowDom[b + "_" + r] = { input: inp, bannedBox, bannedName };
       }
       lsMount.appendChild(blk);
     }
@@ -4458,6 +4485,7 @@
 
     // Loresheets
     for (let b = 1; b <= 4; b++) {
+      lastLoresheetPerBlock[b] = "";
       applyLoresheetUI(b, STATE.fields["loresheet_" + b + "_name"] || "", false, true);
     }
 
