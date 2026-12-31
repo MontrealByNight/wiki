@@ -208,7 +208,7 @@
     setCombo(form, "age", f.age, cormFont);
     setCombo(form, "predator", f.predator, cormFont);
     setCombo(form, "clan", f.clan, cormFont);
-    setText(form, "generation", f.generation, cormFont);
+    setCombo(form, "generation", f.generation, cormFont);
     setText(form, "sire", f.sire, cormFont);
 
     // Attributes (dot 1 fixed, dots 2-5 checkboxes)
@@ -239,11 +239,12 @@
     setText(form, "clan_bane", f.clan_bane, goudyFont);
     setCheck(form, "clan_alt_bane", !!checks.clan_alt_bane);
 
-    // Description (11 left fields + single multiline desc_notes) & Multiline Notes
+    // Description (11 left fields + Languages + Appearance/Details) & Multiline Notes
     for (let i = 0; i < data.config.description_fields.length; i++) {
       const slug = data.config.description_fields[i][0];
       setText(form, "desc_" + slug, f["desc_" + slug], goudyFont);
     }
+    setText(form, "desc_languages", f.desc_languages, goudyFont);
     setText(form, "desc_notes", f.desc_notes, goudyFont);
     setText(form, "notes", f.notes, goudyFont);
 
@@ -543,6 +544,7 @@
       const slug = data.config.description_fields[i][0];
       out.fields["desc_" + slug] = readText("desc_" + slug);
     }
+    out.fields.desc_languages = readText("desc_languages", true);
     out.fields.desc_notes = fieldSet.has("desc_notes")
       ? readText("desc_notes", true)
       : joinLegacyLines("desc_line_", data.config.description_fields.length);
