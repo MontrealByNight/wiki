@@ -809,6 +809,25 @@ body.cc-guide-off .cc-box {
   gap: 14px 18px;
 }
 
+@media (min-width: 1021px) {
+  .identity-grid {
+    grid-template-areas:
+      "name ambition clan"
+      "player age generation"
+      "chronicle predator sire";
+  }
+
+  .identity-grid .id-name { grid-area: name; }
+  .identity-grid .id-player { grid-area: player; }
+  .identity-grid .id-chronicle { grid-area: chronicle; }
+  .identity-grid .id-ambition { grid-area: ambition; }
+  .identity-grid .id-age { grid-area: age; }
+  .identity-grid .id-predator { grid-area: predator; }
+  .identity-grid .id-clan { grid-area: clan; }
+  .identity-grid .id-generation { grid-area: generation; }
+  .identity-grid .id-sire { grid-area: sire; }
+}
+
 .grid-main-side {
   display: grid;
   grid-template-columns: minmax(0, 1.45fr) minmax(300px, 1fr);
@@ -1792,9 +1811,23 @@ textarea::placeholder {
 }
 
 @media (max-width: 680px) {
-  .topbar-inner { padding: 8px 12px; }
+  .topbar { position: static; }
+  .topbar-inner { padding: 8px 12px; gap: 8px; }
   .nav-strip-inner { padding: 6px 10px; gap: 8px; }
-  .page-tab { padding: 5px 10px; font-size: 0.86rem; gap: 6px; }
+  .page-tabs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+    overflow-x: visible;
+  }
+  .page-tab {
+    padding: 5px 8px;
+    font-size: 0.82rem;
+    gap: 5px;
+    justify-content: flex-start;
+    white-space: normal;
+    line-height: 1.15;
+  }
   .container { padding: 12px 10px 30px; }
   .card { padding: 12px; }
   .grid-3, .grid-2, .desc-split { grid-template-columns: 1fr; }

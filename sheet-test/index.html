@@ -105,44 +105,44 @@
           <span class="pill pill-muted">Chronicle: Montreal By Night</span>
         </div>
         <div class="cc-box" id="cc-identity"></div>
-        <div class="grid-3">
-          <div class="field">
+        <div class="grid-3 identity-grid">
+          <div class="field id-name">
             <label for="f-name">Character Name</label>
             <input type="text" id="f-name" data-field="name" placeholder="Character name" autocomplete="off" />
           </div>
-          <div class="field">
-            <label for="f-ambition">Ambition</label>
-            <input type="text" id="f-ambition" data-field="ambition" placeholder="Long-term ambition" autocomplete="off" />
-          </div>
-          <div class="field">
-            <label for="f-clan">Clan</label>
-            <div id="mount-clan"></div>
-          </div>
-
-          <div class="field">
+          <div class="field id-player">
             <label for="f-concept">Player Name</label>
             <input type="text" id="f-concept" data-field="concept" placeholder="Player / Discord name" autocomplete="off" />
           </div>
-          <div class="field">
+          <div class="field id-chronicle">
+            <label>Chronicle</label>
+            <input type="text" value="Montreal By Night" readonly class="readonly-input" />
+          </div>
+
+          <div class="field id-clan">
+            <label for="f-clan">Clan</label>
+            <div id="mount-clan"></div>
+          </div>
+          <div class="field id-age">
             <label for="f-age">Age</label>
             <select id="f-age" data-field="age"></select>
           </div>
-          <div class="field">
+          <div class="field id-generation">
             <label for="f-generation">Generation</label>
             <div id="mount-generation"></div>
           </div>
 
-          <div class="field">
-            <label>Chronicle</label>
-            <input type="text" value="Montreal By Night" readonly class="readonly-input" />
-          </div>
-          <div class="field">
+          <div class="field id-predator">
             <label for="f-predator">Predator Type</label>
             <div id="mount-predator"></div>
           </div>
-          <div class="field">
+          <div class="field id-sire">
             <label for="f-sire" id="lbl-sire">Sire</label>
             <input type="text" id="f-sire" data-field="sire" placeholder="Sire name" autocomplete="off" />
+          </div>
+          <div class="field id-ambition">
+            <label for="f-ambition">Ambition</label>
+            <input type="text" id="f-ambition" data-field="ambition" placeholder="Long-term ambition" autocomplete="off" />
           </div>
         </div>
       </div>
