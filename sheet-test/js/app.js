@@ -737,6 +737,7 @@
         tenet_5_humanity8: "",
         tenet_6_humanity9: "",
         clan_bane: "",
+        bane_clan: "",
         desc_languages: "",
         desc_notes: "",
         notes: "",
@@ -1196,7 +1197,10 @@
       autocomplete: "off",
     });
     if (opts.id) input.id = opts.id;
-    if (!editable) input.readOnly = true;
+    if (!editable) {
+      input.readOnly = true;
+      input.classList.add("is-select-only");
+    }
 
     const btn = el("button", {
       type: "button",
@@ -1296,16 +1300,36 @@
     }
 
     function pick(val) {
-      input.value = val;
-      STATE.fields[fieldKey] = val;
+      const cleanVal = opts.trimValue ? String(val || "").trim() : (val || "");
+      input.value = cleanVal;
+      STATE.fields[fieldKey] = cleanVal;
       close();
-      if (opts.onChange) opts.onChange(val, true);
+      if (opts.onChange) opts.onChange(cleanVal, true);
       scheduleSave();
       updateDotSummary();
     }
 
-    input.addEventListener("focus", () => open(true));
+    let openedOnFocus = false;
+    input.addEventListener("focus", () => {
+      if (!isOpen) {
+        openedOnFocus = true;
+        open(true);
+      }
+    });
+    input.addEventListener("click", () => {
+      if (openedOnFocus) {
+        openedOnFocus = false;
+        return;
+      }
+      if (!editable) {
+        if (isOpen) close();
+        else open(true);
+      } else if (!isOpen) {
+        open(true);
+      }
+    });
     input.addEventListener("input", () => {
+      if (!editable) return;
       STATE.fields[fieldKey] = input.value;
       if (!isOpen) open(false);
       else renderMenu(input.value);
@@ -1327,17 +1351,24 @@
         if (isOpen && hlIdx >= 0 && filteredEntries[hlIdx]) {
           e.preventDefault();
           pick(filteredEntries[hlIdx].item.value);
+        } else if (!editable && !isOpen) {
+          e.preventDefault();
+          open(true);
         } else {
           close();
         }
       } else if (e.key === "Escape") {
         close();
+      } else if (!editable && (e.key === "Backspace" || e.key === "Delete")) {
+        e.preventDefault();
+        pick("");
       }
     });
     btn.addEventListener("click", (e) => {
       e.preventDefault();
       if (isOpen) close();
       else {
+        openedOnFocus = false;
         input.focus();
         open(true);
       }
@@ -1349,7 +1380,7 @@
       close,
       setItems(newItems) {
         items = newItems || [];
-        if (isOpen) renderMenu(input.value);
+        if (isOpen) renderMenu(editable ? input.value : "");
       },
       setValue(val) {
         input.value = val || "";
@@ -1659,6 +1690,90 @@
     if (pKey === lastPredKey) return;
     lastPredKey = pKey;
     updateHumanityAuto();
+    refreshHuntingUI();
+  }
+
+  function computeHuntingPoolDice(poolText) {
+    const s = String(poolText || "").trim();
+    if (!s || s.toLowerCase() === "n/a" || !s.includes("+")) return null;
+    const attrSet = new Set();
+    for (const cat of Object.keys(DATA.config.attributes)) {
+      for (const a of DATA.config.attributes[cat]) attrSet.add(a.toLowerCase());
+    }
+    const skillMap = {};
+    for (const cat of Object.keys(DATA.config.skills)) {
+      for (const sk of DATA.config.skills[cat]) {
+        skillMap[sk.toLowerCase()] = "skill_" + sk.toLowerCase().replace(/\s+/g, "_");
+      }
+    }
+    let total = 0;
+    let partsFound = 0;
+    for (const rawPart of s.split("+")) {
+      const part = rawPart.trim().toLowerCase();
+      if (!part) continue;
+      if (attrSet.has(part)) {
+        total += STATE.dots["attr_" + part] || 1;
+        partsFound++;
+      } else if (skillMap[part]) {
+        total += STATE.dots[skillMap[part]] || 0;
+        partsFound++;
+      } else if (part === "fame") {
+        let bestFame = 0;
+        for (let b = 1; b <= 10; b++) {
+          const bn = String(STATE.fields["background_" + b] || "").trim().toLowerCase();
+          if (bn === "fame" || bn.startsWith("fame ")) {
+            const d = STATE.dots["background_" + b + "_dot"] || 0;
+            if (d > bestFame) bestFame = d;
+          }
+        }
+        total += bestFame;
+        partsFound++;
+      }
+    }
+    return partsFound >= 2 ? total : null;
+  }
+
+  function buildHuntingOptions() {
+    const activePt = canonPredator(STATE.fields.predator);
+    const out = [];
+    for (const raw of DATA.dropdowns.hunting_pools || []) {
+      const trimmed = String(raw || "").trim();
+      if (!trimmed) continue;
+      if (trimmed.startsWith("-")) {
+        const ptName = trimmed.slice(1).trim();
+        const isMine = activePt && ptName.toLowerCase() === activePt.toLowerCase();
+        out.push({
+          value: trimmed,
+          label: isMine ? ptName + " (Your Predator Type)" : ptName,
+          isHeader: true,
+        });
+      } else {
+        const dice = computeHuntingPoolDice(trimmed);
+        out.push({
+          value: trimmed,
+          label: trimmed,
+          tag: dice !== null ? dice + " dice" : "",
+        });
+      }
+    }
+    return out;
+  }
+
+  function refreshHuntingUI() {
+    if (!DATA || !STATE) return;
+    if (combos.hunting) {
+      combos.hunting.setItems(buildHuntingOptions());
+    }
+    const pill = document.getElementById("pill-hunting-dice");
+    if (!pill) return;
+    const cur = String(STATE.fields.hunting || "").trim();
+    const dice = computeHuntingPoolDice(cur);
+    if (dice !== null) {
+      pill.textContent = dice + " dice";
+      pill.classList.remove("hidden");
+    } else {
+      pill.classList.add("hidden");
+    }
   }
 
   function updateBloodPotencyAuto(bpVal) {
@@ -1781,10 +1896,45 @@
     }
   }
 
+  function hasBaneFlaw() {
+    for (let i = 1; i <= 7; i++) {
+      const f = String(STATE.fields["flaw_" + i] || "").toLowerCase();
+      const m = String(STATE.fields["merit_" + i] || "").toLowerCase();
+      if (f.includes("clan curse") || f.includes("baneful blood") || m.includes("clan curse") || m.includes("baneful blood")) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function needsBaneClanSelector(clanKey) {
+    return (clanKey === "Thin-Blooded" || clanKey === "Caitiff" || clanKey === "Ghoul") && hasBaneFlaw();
+  }
+
+  function getBaneClanOptions() {
+    const excluded = new Set(["Caitiff", "Thin-Blooded", "Mortal", "Ghoul"]);
+    const clans = Object.keys(DATA.clan_banes || {})
+      .filter((c) => !excluded.has(c))
+      .sort((a, b) => a.localeCompare(b));
+    return clans.map((c) => ({ value: c, label: c }));
+  }
+
+  function syncBaneClanSelectorUI(clanKey, preserveVal) {
+    const wrap = document.getElementById("wrap-bane-clan");
+    const show = needsBaneClanSelector(clanKey);
+    if (wrap) wrap.classList.toggle("hidden", !show);
+    if (!show && !preserveVal && STATE.fields.bane_clan) {
+      STATE.fields.bane_clan = "";
+      if (combos.bane_clan) combos.bane_clan.setValue("");
+    }
+    return show;
+  }
+
   function updateClanBaneUI(clanKey, allowClear) {
     const tc = hasTwiceCursed();
     lastTwiceCursed = tc;
     document.getElementById("badge-twice-cursed").classList.toggle("hidden", !tc);
+    syncBaneClanSelectorUI(clanKey, true);
 
     const setBaneVal = (txt) => {
       const clean = String(txt || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
@@ -1793,11 +1943,27 @@
       if (ta) ta.value = clean;
     };
 
-    if (!clanKey || clanKey === "Ghoul" || clanKey === "Mortal") {
-      if (allowClear || clanKey === "Ghoul" || clanKey === "Mortal") setBaneVal("");
+    const usesPicker = syncBaneClanSelectorUI(clanKey, false);
+    const effectiveClan = usesPicker ? canonClan(STATE.fields.bane_clan) : clanKey;
+
+    if (usesPicker) {
+      if (!effectiveClan) {
+        if (allowClear) setBaneVal("");
+        return;
+      }
+      const entry = DATA.clan_banes[effectiveClan];
+      if (!entry) return;
+      const isAlt = !!STATE.checks.clan_alt_bane;
+      const raw = tc ? entry.b : (isAlt ? entry.a : entry.s);
+      setBaneVal(Array.isArray(raw) ? raw.join("\n") : raw);
       return;
     }
-    const entry = DATA.clan_banes[clanKey];
+
+    if (!effectiveClan || effectiveClan === "Ghoul" || effectiveClan === "Mortal") {
+      if (allowClear || effectiveClan === "Ghoul" || effectiveClan === "Mortal") setBaneVal("");
+      return;
+    }
+    const entry = DATA.clan_banes[effectiveClan];
     if (!entry) return;
     const isAlt = !!STATE.checks.clan_alt_bane;
     const raw = tc ? entry.b : (isAlt ? entry.a : entry.s);
@@ -1823,14 +1989,34 @@
     else renderCharTabs();
   }
 
+  function onMeritChanged(idx, val) {
+    applyTraitDotsUI("m", "merit_" + idx, "merit_" + idx + "_dot", 5, val, false);
+    const clanKey = canonClan(STATE.fields.clan);
+    const hadWrap = document.getElementById("wrap-bane-clan");
+    const wasVisible = hadWrap && !hadWrap.classList.contains("hidden");
+    const nowNeeds = needsBaneClanSelector(clanKey);
+    if (wasVisible !== nowNeeds) {
+      updateClanBaneUI(clanKey, true);
+      if (nowNeeds) showToast("Bane Clan picker unlocked in Clan Bane on Page 1.", "success");
+    }
+  }
+
   function onFlawChanged(idx, val) {
     applyTraitDotsUI("f", "flaw_" + idx, "flaw_" + idx + "_dot", 5, val, false);
     const tc = hasTwiceCursed();
     document.getElementById("badge-twice-cursed").classList.toggle("hidden", !tc);
-    if (tc !== lastTwiceCursed) {
+    const clanKey = canonClan(STATE.fields.clan);
+    const wrap = document.getElementById("wrap-bane-clan");
+    const wasVisible = wrap && !wrap.classList.contains("hidden");
+    const nowNeeds = needsBaneClanSelector(clanKey);
+    if (wasVisible !== nowNeeds) {
       lastTwiceCursed = tc;
-      const clanKey = canonClan(STATE.fields.clan);
-      if (clanKey && DATA.clan_banes[clanKey]) {
+      updateClanBaneUI(clanKey, true);
+      if (nowNeeds) showToast("Bane Clan picker unlocked in Clan Bane on Page 1.", "success");
+    } else if (tc !== lastTwiceCursed) {
+      lastTwiceCursed = tc;
+      const eff = nowNeeds ? canonClan(STATE.fields.bane_clan) : clanKey;
+      if (eff && DATA.clan_banes[eff]) {
         updateClanBaneUI(clanKey, false);
       }
     }
@@ -2089,6 +2275,7 @@
     document.getElementById("sum-skills").textContent = skills;
     document.getElementById("sum-adv").textContent = adv;
     document.getElementById("sum-disc").textContent = disc;
+    refreshHuntingUI();
     updateCCGuide();
   }
 
@@ -2858,6 +3045,141 @@
     ]));
   }
 
+  function evaluatePTRequirements(pt, p2) {
+    if (!pt) {
+      return {
+        advCovered: 0,
+        flawCovered: 0,
+        havenFlawCovered: 0,
+        advAlerts: [],
+        flawAlerts: [],
+        havenFlawAlerts: [],
+      };
+    }
+    const sumMerits = (pred) => p2.merits.reduce((acc, m) => acc + (pred(m.lo) ? m.dots : 0), 0);
+    const sumFlaws = (pred) => p2.flaws.reduce((acc, f) => acc + (pred(f.lo) ? f.dots : 0), 0);
+    const sumBg = (pred) => p2.bgAdvs.reduce((acc, b) => acc + (pred(b.lo) ? b.dots : 0), 0);
+    const sumBgFlaws = (pred) => p2.bgFlaws.reduce((acc, b) => acc + (pred(b.lo) ? b.dots : 0), 0);
+    const sumHavenFlaws = (pred) => p2.havenFlaws.reduce((acc, hf) => acc + (pred(hf.lo) ? hf.dots : 0), 0);
+    const isBgType = (lo, key) => lo === key || lo.startsWith(key + " ") || lo.startsWith(key + ",") || lo.startsWith(key + ":");
+
+    const enemyDots = sumBgFlaws((lo) => isBgType(lo, "enemies") || isBgType(lo, "enemy") || isBgType(lo, "adversary"))
+      + sumFlaws((lo) => lo.includes("enemy") || lo.includes("enemies"));
+    const darkSecretDots = sumFlaws((lo) => lo.includes("dark secret") || lo.includes("masquerade breacher"));
+    const preyExclDots = sumFlaws((lo) => lo.includes("prey exclusion"));
+    const shunnedDots = sumFlaws((lo) => lo.includes("shunned"));
+    const contactsDots = sumBg((lo) => isBgType(lo, "contacts") || isBgType(lo, "contact"));
+    const resourcesDots = sumBg((lo) => isBgType(lo, "resources") || isBgType(lo, "resource"));
+    const herdDots = sumBg((lo) => isBgType(lo, "herd"));
+    const fameDots = sumBg((lo) => isBgType(lo, "fame"));
+    const retainersDots = sumBg((lo) => isBgType(lo, "retainers") || isBgType(lo, "retainer"));
+    const alliesDots = sumBg((lo) => isBgType(lo, "allies") || isBgType(lo, "ally"));
+    const influenceDots = sumBg((lo) => isBgType(lo, "influence"));
+    const ironGulletDots = sumMerits((lo) => lo.includes("iron gullet"));
+    const beautifulDots = sumMerits((lo) => lo.includes("beautiful") || lo.includes("stunning"));
+    const bloodhoundDots = sumMerits((lo) => lo.includes("bloodhound"));
+
+    let advCovered = 0;
+    let flawCovered = 0;
+    let havenFlawCovered = 0;
+    const advAlerts = [];
+    const flawAlerts = [];
+    const havenFlawAlerts = [];
+
+    switch (pt.name) {
+      case "Alleycat":
+        advCovered = Math.min(3, contactsDots);
+        break;
+      case "Bagger":
+        advCovered = Math.min(3, ironGulletDots);
+        flawCovered = Math.min(2, enemyDots);
+        break;
+      case "Blood Leech":
+        flawCovered = Math.min(2, Math.max(darkSecretDots, shunnedDots)) + Math.min(2, preyExclDots);
+        break;
+      case "Cleaver":
+        advCovered = Math.min(2, herdDots);
+        flawCovered = Math.min(1, darkSecretDots);
+        break;
+      case "Consensualist":
+        flawCovered = Math.min(1, darkSecretDots) + Math.min(1, preyExclDots);
+        break;
+      case "Extortionist":
+        advCovered = Math.min(3, contactsDots + resourcesDots);
+        flawCovered = Math.min(2, enemyDots);
+        break;
+      case "Farmer":
+        flawCovered = Math.min(2, sumFlaws((lo) => lo.includes("vegan") || lo.includes("farmer")));
+        break;
+      case "Graverobber":
+        advCovered = Math.min(3, ironGulletDots) + Math.min(1, p2.havenRatingTotal);
+        flawCovered = Math.min(2, sumFlaws((lo) => lo.includes("obvious predator")));
+        break;
+      case "Grim Reaper":
+        advCovered = Math.min(1, alliesDots + influenceDots);
+        flawCovered = Math.min(1, preyExclDots);
+        break;
+      case "Montero":
+        advCovered = Math.min(2, retainersDots);
+        break;
+      case "Osiris": {
+        advCovered = Math.min(3, fameDots + herdDots);
+        const osirisFlaws = enemyDots + sumFlaws((lo) => lo.startsWith("mythic,") || lo.includes("folkloric") || lo.includes("stalker"));
+        flawCovered = Math.min(2, osirisFlaws);
+        break;
+      }
+      case "Pursuer":
+        advCovered = Math.min(1, bloodhoundDots) + Math.min(1, contactsDots);
+        break;
+      case "Roadside Killer":
+        advCovered = Math.min(2, herdDots);
+        flawCovered = Math.min(1, preyExclDots);
+        break;
+      case "Sandman":
+        advCovered = Math.min(1, resourcesDots);
+        break;
+      case "Scene Queen":
+        advCovered = Math.min(1, fameDots) + Math.min(1, contactsDots);
+        flawCovered = Math.min(1, sumFlaws((lo) => lo.includes("disliked")) + preyExclDots);
+        break;
+      case "Siren":
+        advCovered = Math.min(2, beautifulDots);
+        flawCovered = Math.min(1, enemyDots);
+        break;
+      case "Trapdoor": {
+        const h1 = Math.min(1, p2.havenRatingTotal);
+        const extraChoice = Math.min(1, Math.max(0, p2.havenPosDots - h1) + retainersDots + herdDots);
+        advCovered = h1 + extraChoice;
+        havenFlawCovered = Math.min(1, sumHavenFlaws((lo) => lo.includes("creepy") || lo.includes("haunted")));
+        break;
+      }
+      default:
+        advCovered = pt.advDots || 0;
+        flawCovered = pt.flawDots || 0;
+        havenFlawCovered = pt.havenFlawDots || 0;
+        break;
+    }
+
+    if (pt.advDots > 0 && advCovered < pt.advDots) {
+      advAlerts.push(
+        "Missing " + pt.name + " Advantage: " + pt.advLabel + " (" + advCovered + "/" + pt.advDots +
+        " dots found). Predator Type Advantage dots must be spent on its listed traits."
+      );
+    }
+    if (pt.flawDots > 0 && flawCovered < pt.flawDots) {
+      flawAlerts.push(
+        "Missing " + pt.name + " Flaw: " + pt.flawLabel + " (" + flawCovered + "/" + pt.flawDots + " dots found)."
+      );
+    }
+    if (pt.havenFlawDots > 0 && havenFlawCovered < pt.havenFlawDots) {
+      havenFlawAlerts.push(
+        pt.name + " requires Haven Flaw: Creepy 1 or Haunted 1 (" + havenFlawCovered + "/" + pt.havenFlawDots + " found)."
+      );
+    }
+
+    return { advCovered, flawCovered, havenFlawCovered, advAlerts, flawAlerts, havenFlawAlerts };
+  }
+
   function renderCCPage2() {
     const host = document.getElementById("cc-page2");
     if (!host) return;
@@ -2881,22 +3203,28 @@
     let tbMeritCount = 0;
     let tbFlawCount = 0;
     let hasArchaicFlaw = false;
+    const meritEntries = [];
+    const flawEntries = [];
 
     for (let i = 1; i <= 7; i++) {
       const mVal = String(STATE.fields["merit_" + i] || "").trim();
       const mLo = mVal.toLowerCase();
+      const md = STATE.dots["merit_" + i + "_dot"] || 0;
       if (mLo.startsWith("thin-blood,")) {
         tbMeritCount++;
       } else {
-        meritDots += STATE.dots["merit_" + i + "_dot"] || 0;
+        meritDots += md;
+        if (mVal || md > 0) meritEntries.push({ lo: mLo, dots: md });
       }
 
       const fVal = String(STATE.fields["flaw_" + i] || "").trim();
       const fLo = fVal.toLowerCase();
+      const fd = STATE.dots["flaw_" + i + "_dot"] || 0;
       if (fLo.startsWith("thin-blood,")) {
         tbFlawCount++;
       } else {
-        flawDots += STATE.dots["flaw_" + i + "_dot"] || 0;
+        flawDots += fd;
+        if (fVal || fd > 0) flawEntries.push({ lo: fLo, dots: fd });
       }
       if (fLo.startsWith("archaic,") || fLo === "archaic" || fLo === "living in the past") {
         hasArchaicFlaw = true;
@@ -2907,29 +3235,43 @@
     let bgFlawDots = 0;
     let statusHigh = false;
     let inf3Count = 0;
+    const bgAdvEntries = [];
+    const bgFlawEntries = [];
     for (let b = 1; b <= 10; b++) {
       const bName = String(STATE.fields["background_" + b] || "").trim();
       const bLo = bName.toLowerCase();
       const d = STATE.dots["background_" + b + "_dot"] || 0;
       if (isBgFlawName(bName)) {
         bgFlawDots += d;
+        if (bName || d > 0) bgFlawEntries.push({ lo: bLo, dots: d });
       } else {
-        bgAdvDots += d;
+        let eff = d;
         if (isAllyBg(bName)) {
-          bgAdvDots += Math.max(0, (STATE.dots["background_" + b + "_rel_dot"] || 1) - 1);
+          eff += Math.max(0, (STATE.dots["background_" + b + "_rel_dot"] || 1) - 1);
         }
+        bgAdvDots += eff;
+        if (bName || eff > 0) bgAdvEntries.push({ lo: bLo, dots: eff });
       }
       if ((bLo === "status" || bLo.startsWith("status ")) && d > 1) statusHigh = true;
       if ((bLo === "influence" || bLo.startsWith("influence ")) && d >= 3) inf3Count++;
     }
     const totalFlawDots = flawDots + bgFlawDots;
 
+    let havenRatingTotal = 0;
     let havenPosDots = 0;
     let havenFlawDots = 0;
+    const havenFlawEntries = [];
     for (let h = 1; h <= 2; h++) {
-      havenPosDots += STATE.dots["haven_" + h + "_rating_dot"] || 0;
+      const hr = STATE.dots["haven_" + h + "_rating_dot"] || 0;
+      havenRatingTotal += hr;
+      havenPosDots += hr;
       for (let i = 1; i <= 4; i++) havenPosDots += STATE.dots["haven_" + h + "_merit_" + i + "_dot"] || 0;
-      for (let j = 1; j <= 3; j++) havenFlawDots += STATE.dots["haven_" + h + "_flaw_" + j + "_dot"] || 0;
+      for (let j = 1; j <= 3; j++) {
+        const hfVal = String(STATE.fields["haven_" + h + "_flaw_" + j] || "").trim();
+        const hfd = STATE.dots["haven_" + h + "_flaw_" + j + "_dot"] || 0;
+        havenFlawDots += hfd;
+        if (hfVal || hfd > 0) havenFlawEntries.push({ lo: hfVal.toLowerCase(), dots: hfd });
+      }
     }
 
     let lsDots = 0;
@@ -2958,16 +3300,41 @@
       }
     }
 
-    const totalAdv = meritDots + bgAdvDots + havenPosDots + lsDots;
-    const advTone = totalAdv === totalAdvBudget ? "ok" : (totalAdv < totalAdvBudget ? "warn" : "info");
-    const flawTone = totalFlawDots >= totalFlawReq ? "ok" : "warn";
+    const ptCheck = evaluatePTRequirements(pt, {
+      merits: meritEntries,
+      flaws: flawEntries,
+      bgAdvs: bgAdvEntries,
+      bgFlaws: bgFlawEntries,
+      havenRatingTotal,
+      havenPosDots,
+      havenFlaws: havenFlawEntries,
+    });
 
-    const advLabel = ptAdv > 0
+    const totalAdv = meritDots + bgAdvDots + havenPosDots + lsDots;
+    const ptAdvMissing = ptAdv - ptCheck.advCovered;
+    const ptFlawMissing = ptFlaw - ptCheck.flawCovered;
+    const freeAdvSpent = totalAdv - ptCheck.advCovered;
+
+    let advTone;
+    if (ptAdvMissing > 0) {
+      advTone = freeAdvSpent > baseAdv ? "err" : "warn";
+    } else {
+      advTone = totalAdv === totalAdvBudget ? "ok" : (totalAdv < totalAdvBudget ? "warn" : "info");
+    }
+    const flawTone = (totalFlawDots >= totalFlawReq && ptFlawMissing === 0) ? "ok" : "warn";
+
+    let advLabel = ptAdv > 0
       ? "Advantages: " + totalAdv + "/" + totalAdvBudget + " (" + baseAdv + " base + " + ptAdv + " " + pt.name + ")"
       : "Advantages: " + totalAdv + "/" + totalAdvBudget;
-    const flawLabel = ptFlaw > 0
+    if (ptAdvMissing > 0) {
+      advLabel = "Advantages: " + totalAdv + "/" + totalAdvBudget + " (missing " + ptAdvMissing + " " + pt.name + " " + (ptAdvMissing === 1 ? "dot" : "dots") + ")";
+    }
+    let flawLabel = ptFlaw > 0
       ? "Flaws: " + totalFlawDots + "/" + totalFlawReq + " min (" + baseFlaw + " base + " + ptFlaw + " " + pt.name + ")"
       : "Flaws: " + totalFlawDots + "/" + totalFlawReq + " min";
+    if (ptFlawMissing > 0) {
+      flawLabel = "Flaws: " + totalFlawDots + "/" + totalFlawReq + " min (missing " + ptFlawMissing + " " + pt.name + " " + (ptFlawMissing === 1 ? "dot" : "dots") + ")";
+    }
 
     const chips = [
       ccChip(advLabel, advTone),
@@ -2976,7 +3343,8 @@
       ccChip("General Loresheets: " + genLsCount + "/2 max", genLsCount <= 2 ? "ok" : "err"),
     ];
     if (ptHavenFlawReq > 0) {
-      chips.push(ccChip(pt.name + " Haven Flaw: " + havenFlawDots + "/" + ptHavenFlawReq, havenFlawDots >= ptHavenFlawReq ? "ok" : "warn"));
+      const hfOk = ptCheck.havenFlawCovered >= ptHavenFlawReq;
+      chips.push(ccChip(pt.name + " Haven Flaw: " + ptCheck.havenFlawCovered + "/" + ptHavenFlawReq, hfOk ? "ok" : "warn"));
     }
 
     if (clanKey === "Thin-Blooded") {
@@ -2985,11 +3353,17 @@
     }
 
     const alerts = [];
+    for (const msg of ptCheck.advAlerts) {
+      alerts.push(ccAlert(msg, freeAdvSpent > baseAdv ? "err" : "warn"));
+    }
+    for (const msg of ptCheck.flawAlerts) {
+      alerts.push(ccAlert(msg, "warn"));
+    }
+    for (const msg of ptCheck.havenFlawAlerts) {
+      alerts.push(ccAlert(msg, "warn"));
+    }
     if (ageKey === "Ancillae" && !hasArchaicFlaw) {
       alerts.push(ccAlert("Ancillae characters must include at least 1 Archaic Flaw inside their 4 mandatory Flaw dots.", "warn"));
-    }
-    if (ptHavenFlawReq > 0 && havenFlawDots < ptHavenFlawReq) {
-      alerts.push(ccAlert(pt.name + " requires a 1-dot Haven Flaw: Creepy or Haunted.", "warn"));
     }
     if (genLsCount > 2) {
       alerts.push(ccAlert("Hard CC cap: maximum 2 General Loresheets at Character Creation (Bloodline / Descendant Of does not count against this limit).", "err"));
@@ -3265,6 +3639,7 @@
       id: "f-clan",
       field: "clan",
       placeholder: "Select Clan...",
+      editable: false,
       items: simpleOptions(DATA.dropdowns.clan),
       onChange: (val, committed) => onClanChanged(val, committed),
     });
@@ -3273,6 +3648,7 @@
       id: "f-generation",
       field: "generation",
       placeholder: "Select Generation...",
+      editable: false,
       items: simpleOptions(DATA.dropdowns.generation),
     });
 
@@ -3367,6 +3743,18 @@
       bindTextInput(tInp, "touchstone_" + i);
       tsMount.appendChild(tInp);
     }
+    const baneClanMount = document.getElementById("mount-bane-clan");
+    if (baneClanMount) {
+      createCombobox(baneClanMount, {
+        id: "f-bane-clan",
+        field: "bane_clan",
+        placeholder: "Select Clan for Bane...",
+        editable: false,
+        items: getBaneClanOptions(),
+        onChange: () => updateClanBaneUI(canonClan(STATE.fields.clan), true),
+      });
+    }
+
     const baneTa = el("textarea", {
       class: "textarea-bane",
       rows: "6",
@@ -3481,12 +3869,16 @@
     createCombobox(document.getElementById("mount-resonance"), {
       field: "resonance",
       placeholder: "Resonance...",
+      editable: false,
       items: simpleOptions(DATA.dropdowns.resonance),
     });
     createCombobox(document.getElementById("mount-hunting"), {
       field: "hunting",
       placeholder: "Hunting Pool...",
-      items: simpleOptions(DATA.dropdowns.hunting_pools),
+      editable: false,
+      trimValue: true,
+      items: buildHuntingOptions(),
+      onChange: () => refreshHuntingUI(),
     });
   }
 
@@ -3504,7 +3896,7 @@
       createCombobox(mHost, {
         field: "merit_" + i,
         placeholder: "Merit " + i + " (select or type)...",
-        onChange: (val) => applyTraitDotsUI("m", "merit_" + i, "merit_" + i + "_dot", 5, val, false),
+        onChange: (val) => onMeritChanged(i, val),
       });
       createDots(mDots, "merit_" + i + "_dot", 5);
 
@@ -3726,6 +4118,7 @@
       createCombobox(dHost, {
         field: "discipline_" + d,
         placeholder: "Discipline " + d + "...",
+        editable: false,
         items: discOpts,
         onChange: (val, committed) => applyDisciplineUI(d, val, committed || !val.trim(), false),
       });
@@ -3982,6 +4375,7 @@
     const tc = hasTwiceCursed();
     lastTwiceCursed = tc;
     document.getElementById("badge-twice-cursed").classList.toggle("hidden", !tc);
+    syncBaneClanSelectorUI(clanKey, true);
 
     // Loresheets
     for (let b = 1; b <= 4; b++) {

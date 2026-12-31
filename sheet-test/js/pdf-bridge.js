@@ -104,8 +104,13 @@
       const trimmed = s.trim();
       const opts = dd.getOptions();
       if (trimmed) {
-        if (!opts.includes(s)) dd.addOptions(s);
-        dd.select(s);
+        const exact = opts.includes(s) ? s : opts.find((o) => String(o).trim() === trimmed);
+        if (exact !== undefined) {
+          dd.select(exact);
+        } else {
+          dd.addOptions(s);
+          dd.select(s);
+        }
       } else if (opts.includes(" ")) {
         dd.select(" ");
       } else {

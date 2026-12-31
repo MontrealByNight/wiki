@@ -1074,6 +1074,35 @@ body.cc-guide-off .cc-box {
   color: var(--text-muted);
 }
 
+.field-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.bane-clan-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  background: rgba(216, 164, 84, 0.07);
+  border: 1px solid rgba(216, 164, 84, 0.3);
+}
+
+.bane-clan-row label {
+  font-family: "MBN Cormorant", Georgia, serif;
+  font-size: 0.82rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--gold);
+  white-space: nowrap;
+}
+
 input[type="text"],
 select,
 textarea {
@@ -1252,6 +1281,12 @@ textarea::placeholder {
 
 .combo-input {
   padding-right: 28px !important;
+}
+
+.combo-input.is-select-only {
+  cursor: pointer;
+  caret-color: transparent;
+  user-select: none;
 }
 
 .combo-btn {
