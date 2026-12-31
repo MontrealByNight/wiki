@@ -3035,23 +3035,43 @@
       }
     }
 
-    // 3. Remaining specialties on rated skills count against the 1 free specialty of your choice
+    // 3. Remaining specialties on rated skills count against the 1 free specialty of your choice (+ Loresheet free specialties)
+    const lsActive = collectActiveLoresheetGrants();
+    const lsExtraSpecs = lsActive.extraSpecs || 0;
+    const freeSpecBudget = 1 + lsExtraSpecs;
     const zeroDotSpecs = [];
     let choiceSpecsUsed = 0;
     for (const sk of skillInfo) {
       if (sk.rating === 0 && sk.tokens.length > 0) {
-        zeroDotSpecs.push(sk.name);
+        if (lsActive.allowZeroDotSpecs) {
+          choiceSpecsUsed += sk.tokens.length;
+        } else {
+          zeroDotSpecs.push(sk.name);
+        }
       } else if (sk.rating >= 1) {
         choiceSpecsUsed += Math.max(0, sk.tokens.length - (reservedCount[sk.key] || 0));
       }
     }
 
-    if (choiceSpecsUsed === 0) {
-      skillChips.push(ccChip("Free specialty of choice: 0/1 left", "warn"));
-    } else if (choiceSpecsUsed === 1) {
-      skillChips.push(ccChip("Free specialty of choice: 1/1", "ok"));
+    if (choiceSpecsUsed < freeSpecBudget) {
+      skillChips.push(ccChip(
+        lsExtraSpecs > 0
+          ? "Free specialties: " + choiceSpecsUsed + "/" + freeSpecBudget + " (1 base + " + lsExtraSpecs + " Loresheets)"
+          : "Free specialty of choice: 0/1 left",
+        "warn"
+      ));
+    } else if (choiceSpecsUsed === freeSpecBudget) {
+      skillChips.push(ccChip(
+        lsExtraSpecs > 0
+          ? "Free specialties: " + choiceSpecsUsed + "/" + freeSpecBudget + " (1 base + " + lsExtraSpecs + " Loresheets)"
+          : "Free specialty of choice: 1/1",
+        "ok"
+      ));
     } else {
-      skillChips.push(ccChip("Extra specialties: +" + (choiceSpecsUsed - 1) + " (" + ((choiceSpecsUsed - 1) * 3) + " XP unless from Loresheet)", "info"));
+      skillChips.push(ccChip(
+        "Extra specialties: +" + (choiceSpecsUsed - freeSpecBudget) + " (" + ((choiceSpecsUsed - freeSpecBudget) * 3) + " XP)",
+        "info"
+      ));
     }
 
     if (pt) {
@@ -3077,6 +3097,9 @@
     }
     if (missingAutoSpecs.length) {
       alerts.push(ccAlert("Reminder: You have dots in " + missingAutoSpecs.join(", ") + " - you get a free specialty for each.", "warn"));
+    }
+    for (const sn of lsActive.specNotes) {
+      alerts.push(ccAlert(sn, "info"));
     }
     if (alerts.length) {
       host.appendChild(el("div", { class: "cc-alerts" }, alerts));
@@ -3152,7 +3175,277 @@
     ]));
   }
 
-  function evaluatePTRequirements(pt, p2) {
+  function stripPowerStar(s) {
+    return String(s || "").trim().replace(/\s*-\s*\*+$/, "").replace(/\s*\*+$/, "").trim().toLowerCase();
+  }
+
+  function collectActiveLoresheetGrants() {
+    const out = {
+      advGrants: [],
+      flawGrants: [],
+      havenFlawGrants: [],
+      extraSpecs: 0,
+      allowZeroDotSpecs: false,
+      specNotes: [],
+      p2Notes: [],
+      p3Notes: [],
+      p3RitualNotes: [],
+    };
+    const lsg = DATA && DATA.loresheet_grants;
+    if (!lsg) return out;
+    const sheetRules = lsg.sheet_rules || {};
+    const powerRules = lsg.powers || {};
+    const seenSheets = new Set();
+    const seenPowers = new Set();
+
+    for (let b = 1; b <= 4; b++) {
+      const cat = b === 4 ? "bloodline" : "general";
+      const lsName = String(STATE.fields["loresheet_" + b + "_name"] || "").trim();
+      if (!lsName) continue;
+      const rows = (DATA.loresheets && DATA.loresheets[cat] && DATA.loresheets[cat][lsName]) || null;
+
+      let anyDots = false;
+      for (let r = 1; r <= 5; r++) {
+        const entryKey = "loresheet_" + b + "_entry_" + r;
+        const d = STATE.dots[entryKey + "_dot"] || 0;
+        if (d <= 0) continue;
+        anyDots = true;
+
+        const rawEntry = String(STATE.fields[entryKey] || "").trim();
+        let tier = 0;
+        if (rows && rawEntry) {
+          const eLo = rawEntry.toLowerCase();
+          const eClean = stripPowerStar(rawEntry);
+          for (let i = 0; i < rows.length; i++) {
+            const p = rows[i];
+            if (!p || p[1] === 1) continue;
+            const pLo = String(p[0] || "").toLowerCase();
+            if (pLo === eLo || stripPowerStar(p[0]) === eClean) {
+              tier = i + 1;
+              break;
+            }
+          }
+        }
+        if (!tier && d >= 1 && d <= 5 && rows && rows[d - 1] && rows[d - 1][1] !== 1 && !rawEntry) {
+          continue;
+        }
+        if (!tier) continue;
+
+        const pKey = cat + "|" + lsName + "|" + tier;
+        if (seenPowers.has(pKey)) continue;
+        seenPowers.add(pKey);
+
+        const rule = powerRules[pKey];
+        if (!rule) continue;
+        const src = lsName + " (" + (rule.power || rawEntry) + ")";
+
+        for (const ag of rule.adv_grants || []) {
+          out.advGrants.push(Object.assign({ source: src }, ag));
+        }
+        for (const fg of rule.flaw_grants || []) {
+          out.flawGrants.push(Object.assign({ source: src }, fg));
+        }
+        for (const hfg of rule.haven_flaw_grants || []) {
+          out.havenFlawGrants.push(Object.assign({ source: src }, hfg));
+        }
+        if (rule.extra_specs > 0) {
+          out.extraSpecs += rule.extra_specs;
+          if (pKey === "bloodline|Descendant of Baron Vollgirre|1" || pKey === "bloodline|Descendant of the Ankou|1") {
+            out.allowZeroDotSpecs = true;
+          }
+          out.specNotes.push(src + ": " + (rule.note || ("+" + rule.extra_specs + " free Skill " + (rule.extra_specs === 1 ? "Specialty" : "Specialties") + ".")));
+        }
+        if (rule.note) {
+          out.p2Notes.push(src + ": " + rule.note);
+        }
+        if (pKey === "bloodline|Descendant of Al-Ashrad|5") {
+          out.p3RitualNotes.push(src + ": grants 1 free Blood Sorcery Ritual at your Blood Sorcery level or below.");
+        }
+        if (pKey === "bloodline|Descendant of Baron Vollgirre|2") {
+          out.p3Notes.push(src + ": Protean counts as an In-Clan Discipline (5x XP).");
+        } else if (pKey === "bloodline|Descendant of the Ankou|2") {
+          out.p3Notes.push(src + ": Oblivion counts as an In-Clan Discipline (5x XP).");
+        } else if (pKey === "general|Machinations of Saulot|5") {
+          out.p3Notes.push(src + ": Blood Sorcery and Fortitude both count as In-Clan Disciplines (5x XP).");
+        }
+      }
+
+      const sKey = cat + "|" + lsName;
+      if (anyDots && !seenSheets.has(sKey) && sheetRules[sKey]) {
+        seenSheets.add(sKey);
+        const sr = sheetRules[sKey];
+        for (const ag of sr.adv_grants || []) {
+          out.advGrants.push(Object.assign({ source: lsName }, ag));
+        }
+        for (const fg of sr.flaw_grants || []) {
+          out.flawGrants.push(Object.assign({ source: lsName }, fg));
+        }
+        for (const hfg of sr.haven_flaw_grants || []) {
+          out.havenFlawGrants.push(Object.assign({ source: lsName }, hfg));
+        }
+        if (sr.note) {
+          out.p2Notes.push(lsName + ": " + sr.note);
+        }
+      }
+    }
+    return out;
+  }
+
+  function isBgNameMatch(lo, key) {
+    const aliases = {
+      allies: ["allies", "ally"],
+      contacts: ["contacts", "contact"],
+      fame: ["fame"],
+      herd: ["herd"],
+      influence: ["influence", "influences"],
+      mask: ["mask"],
+      mawla: ["mawla"],
+      resources: ["resources", "resource"],
+      retainers: ["retainers", "retainer"],
+      status: ["status"],
+      enemies: ["enemies", "enemy"],
+      adversary: ["adversary"],
+      infamy: ["infamy"],
+    };
+    const list = aliases[key] || [key];
+    return list.some((k) => lo === k || lo.startsWith(k + " ") || lo.startsWith(k + ",") || lo.startsWith(k + ":") || lo.startsWith(k + "("));
+  }
+
+  function isLooksMeritEntry(m) {
+    if (m.cat === "looks" || m.lo.startsWith("looks,")) return true;
+    const kw = ["beautiful", "stunning", "famous face", "ingénue", "ingenue", "remarkable feature", "scene kid", "up all night"];
+    return kw.some((w) => m.lo.includes(w));
+  }
+
+  function buildP2RemainingPool(p2) {
+    return {
+      merits: p2.merits.map((m) => ({ raw: m.raw, lo: m.lo, cat: getTraitCategory("m", m.raw).toLowerCase(), dots: m.dots, rem: m.dots })),
+      flaws: p2.flaws.map((f) => ({ raw: f.raw, lo: f.lo, cat: getTraitCategory("f", f.raw).toLowerCase(), dots: f.dots, rem: f.dots })),
+      bgAdvs: p2.bgAdvs.map((b) => ({ lo: b.lo, dots: b.dots, rem: b.dots })),
+      bgFlaws: p2.bgFlaws.map((b) => ({ lo: b.lo, dots: b.dots, rem: b.dots })),
+      havenRating: { rem: p2.havenRatingTotal },
+      havenMerits: (p2.havenMerits || []).map((hm) => ({ lo: hm.lo, dots: hm.dots, rem: hm.dots })),
+      havenFlaws: p2.havenFlaws.map((hf) => ({ lo: hf.lo, dots: hf.dots, rem: hf.dots })),
+    };
+  }
+
+  function consumeFromEntryList(list, pred, needed) {
+    let left = needed;
+    let taken = 0;
+    for (const item of list) {
+      if (left <= 0) break;
+      if (item.rem <= 0 || !pred(item)) continue;
+      const use = Math.min(left, item.rem);
+      item.rem -= use;
+      left -= use;
+      taken += use;
+    }
+    return taken;
+  }
+
+  function consumeAdvFromPool(pool, targets, needed, statsOut) {
+    let left = needed;
+    let totalTaken = 0;
+    for (const tok of targets) {
+      if (left <= 0) break;
+      let taken = 0;
+      if (tok === "haven") {
+        taken = Math.min(left, pool.havenRating.rem);
+        pool.havenRating.rem -= taken;
+      } else if (tok === "haven_merit") {
+        taken = consumeFromEntryList(pool.havenMerits, () => true, left);
+      } else if (tok.startsWith("haven_merit:")) {
+        const sub = tok.slice(12).trim().toLowerCase();
+        taken = consumeFromEntryList(pool.havenMerits, (hm) => hm.lo.includes(sub), left);
+      } else if (tok === "looks_merit") {
+        taken = consumeFromEntryList(pool.merits, isLooksMeritEntry, left);
+      } else if (tok.startsWith("merit:")) {
+        const sub = tok.slice(6).trim().toLowerCase();
+        if (sub === "beautiful") {
+          taken = consumeFromEntryList(pool.merits, (m) => m.lo.includes("beautiful") || m.lo.includes("stunning"), left);
+        } else {
+          taken = consumeFromEntryList(pool.merits, (m) => m.lo.includes(sub), left);
+        }
+      } else if (tok === "any_bg") {
+        taken = consumeFromEntryList(pool.bgAdvs, () => true, left);
+      } else {
+        taken = consumeFromEntryList(pool.bgAdvs, (b) => isBgNameMatch(b.lo, tok), left);
+        if (statsOut) {
+          if (tok === "status") statsOut.statusCovered = (statsOut.statusCovered || 0) + taken;
+          if (tok === "influence") statsOut.infCovered = (statsOut.infCovered || 0) + taken;
+        }
+      }
+      left -= taken;
+      totalTaken += taken;
+    }
+    return totalTaken;
+  }
+
+  function consumeFlawFromPool(pool, targets, needed) {
+    let left = needed;
+    let totalTaken = 0;
+    for (const tok of targets) {
+      if (left <= 0) break;
+      let taken = 0;
+      if (tok === "enemies") {
+        taken = consumeFromEntryList(pool.bgFlaws, (b) => isBgNameMatch(b.lo, "enemies"), left);
+        if (left - taken > 0) {
+          taken += consumeFromEntryList(pool.flaws, (f) => f.lo.includes("enemy") || f.lo.includes("enemies"), left - taken);
+        }
+      } else if (tok === "adversary") {
+        taken = consumeFromEntryList(pool.bgFlaws, (b) => isBgNameMatch(b.lo, "adversary"), left);
+        if (left - taken > 0) {
+          taken += consumeFromEntryList(pool.flaws, (f) => f.lo.includes("adversary"), left - taken);
+        }
+      } else if (tok === "infamy") {
+        taken = consumeFromEntryList(pool.bgFlaws, (b) => isBgNameMatch(b.lo, "infamy"), left);
+        if (left - taken > 0) {
+          taken += consumeFromEntryList(pool.flaws, (f) => f.lo.includes("infamy"), left - taken);
+        }
+      } else if (tok === "dark_secret") {
+        taken = consumeFromEntryList(pool.flaws, (f) => f.lo.includes("dark secret") || f.lo.includes("masquerade breacher"), left);
+      } else if (tok === "suspect") {
+        taken = consumeFromEntryList(pool.flaws, (f) => f.lo.includes("suspect") || f.lo.includes("notorious"), left);
+      } else if (tok === "obvious_predator") {
+        taken = consumeFromEntryList(pool.flaws, (f) => f.lo.includes("obvious predator"), left);
+      } else if (tok === "prey_exclusion") {
+        taken = consumeFromEntryList(pool.flaws, (f) => f.lo.includes("prey exclusion"), left);
+      } else if (tok === "shunned") {
+        taken = consumeFromEntryList(pool.flaws, (f) => f.lo.includes("shunned"), left);
+      } else if (tok === "osiris_flaw") {
+        taken = consumeFromEntryList(pool.bgFlaws, (b) => isBgNameMatch(b.lo, "enemies") || isBgNameMatch(b.lo, "adversary"), left);
+        if (left - taken > 0) {
+          taken += consumeFromEntryList(pool.flaws, (f) => f.lo.includes("enemy") || f.lo.includes("enemies") || f.cat === "mythic" || f.lo.startsWith("mythic,") || f.lo.includes("folkloric") || f.lo.includes("stalker"), left - taken);
+        }
+      } else if (tok.startsWith("flaw:")) {
+        const sub = tok.slice(5).trim().toLowerCase();
+        taken = consumeFromEntryList(pool.flaws, (f) => f.lo.includes(sub), left);
+      }
+      left -= taken;
+      totalTaken += taken;
+    }
+    return totalTaken;
+  }
+
+  function consumeHavenFlawFromPool(pool, targets, needed) {
+    let left = needed;
+    let totalTaken = 0;
+    for (const tok of targets) {
+      if (left <= 0) break;
+      let taken = 0;
+      if (tok === "haven_flaw") {
+        taken = consumeFromEntryList(pool.havenFlaws, () => true, left);
+      } else if (tok.startsWith("haven_flaw:")) {
+        const sub = tok.slice(11).trim().toLowerCase();
+        taken = consumeFromEntryList(pool.havenFlaws, (hf) => hf.lo.includes(sub), left);
+      }
+      left -= taken;
+      totalTaken += taken;
+    }
+    return totalTaken;
+  }
+
+  function evaluatePTRequirements(pt, pool) {
     if (!pt) {
       return {
         advCovered: 0,
@@ -3163,28 +3456,6 @@
         havenFlawAlerts: [],
       };
     }
-    const sumMerits = (pred) => p2.merits.reduce((acc, m) => acc + (pred(m.lo, m.raw) ? m.dots : 0), 0);
-    const sumFlaws = (pred) => p2.flaws.reduce((acc, f) => acc + (pred(f.lo, f.raw) ? f.dots : 0), 0);
-    const sumBg = (pred) => p2.bgAdvs.reduce((acc, b) => acc + (pred(b.lo) ? b.dots : 0), 0);
-    const sumBgFlaws = (pred) => p2.bgFlaws.reduce((acc, b) => acc + (pred(b.lo) ? b.dots : 0), 0);
-    const sumHavenFlaws = (pred) => p2.havenFlaws.reduce((acc, hf) => acc + (pred(hf.lo) ? hf.dots : 0), 0);
-    const isBgType = (lo, key) => lo === key || lo.startsWith(key + " ") || lo.startsWith(key + ",") || lo.startsWith(key + ":");
-
-    const enemyDots = sumBgFlaws((lo) => isBgType(lo, "enemies") || isBgType(lo, "enemy") || isBgType(lo, "adversary"))
-      + sumFlaws((lo) => lo.includes("enemy") || lo.includes("enemies"));
-    const darkSecretDots = sumFlaws((lo) => lo.includes("dark secret") || lo.includes("masquerade breacher"));
-    const preyExclDots = sumFlaws((lo) => lo.includes("prey exclusion"));
-    const shunnedDots = sumFlaws((lo) => lo.includes("shunned"));
-    const contactsDots = sumBg((lo) => isBgType(lo, "contacts") || isBgType(lo, "contact"));
-    const resourcesDots = sumBg((lo) => isBgType(lo, "resources") || isBgType(lo, "resource"));
-    const herdDots = sumBg((lo) => isBgType(lo, "herd"));
-    const fameDots = sumBg((lo) => isBgType(lo, "fame"));
-    const retainersDots = sumBg((lo) => isBgType(lo, "retainers") || isBgType(lo, "retainer"));
-    const alliesDots = sumBg((lo) => isBgType(lo, "allies") || isBgType(lo, "ally"));
-    const influenceDots = sumBg((lo) => isBgType(lo, "influence"));
-    const ironGulletDots = sumMerits((lo) => lo.includes("iron gullet"));
-    const beautifulDots = sumMerits((lo) => lo.includes("beautiful") || lo.includes("stunning"));
-    const bloodhoundDots = sumMerits((lo) => lo.includes("bloodhound"));
 
     let advCovered = 0;
     let flawCovered = 0;
@@ -3195,71 +3466,72 @@
 
     switch (pt.name) {
       case "Alleycat":
-        advCovered = Math.min(3, contactsDots);
+        advCovered = consumeAdvFromPool(pool, ["contacts"], 3);
         break;
       case "Bagger":
-        advCovered = Math.min(3, ironGulletDots);
-        flawCovered = Math.min(2, enemyDots);
+        advCovered = consumeAdvFromPool(pool, ["merit:Iron Gullet"], 3);
+        flawCovered = consumeFlawFromPool(pool, ["enemies", "adversary"], 2);
         break;
-      case "Blood Leech":
-        flawCovered = Math.min(2, Math.max(darkSecretDots, shunnedDots)) + Math.min(2, preyExclDots);
+      case "Blood Leech": {
+        const dsAvail = pool.flaws.reduce((a, f) => a + ((f.lo.includes("dark secret") || f.lo.includes("masquerade breacher")) ? f.rem : 0), 0);
+        const shAvail = pool.flaws.reduce((a, f) => a + (f.lo.includes("shunned") ? f.rem : 0), 0);
+        const firstFlaw = shAvail > dsAvail
+          ? consumeFlawFromPool(pool, ["shunned"], 2)
+          : consumeFlawFromPool(pool, ["dark_secret"], 2);
+        flawCovered = firstFlaw + consumeFlawFromPool(pool, ["prey_exclusion"], 2);
         break;
+      }
       case "Cleaver":
-        advCovered = Math.min(2, herdDots);
-        flawCovered = Math.min(1, darkSecretDots);
+        advCovered = consumeAdvFromPool(pool, ["herd"], 2);
+        flawCovered = consumeFlawFromPool(pool, ["dark_secret"], 1);
         break;
       case "Consensualist":
-        flawCovered = Math.min(1, darkSecretDots) + Math.min(1, preyExclDots);
+        flawCovered = consumeFlawFromPool(pool, ["dark_secret"], 1) + consumeFlawFromPool(pool, ["prey_exclusion"], 1);
         break;
       case "Extortionist":
-        advCovered = Math.min(3, contactsDots + resourcesDots);
-        flawCovered = Math.min(2, enemyDots);
+        advCovered = consumeAdvFromPool(pool, ["contacts", "resources"], 3);
+        flawCovered = consumeFlawFromPool(pool, ["enemies", "adversary"], 2);
         break;
       case "Farmer":
-        flawCovered = Math.min(2, sumFlaws((lo) => lo.includes("vegan") || lo.includes("farmer")));
+        flawCovered = consumeFlawFromPool(pool, ["flaw:vegan", "flaw:farmer"], 2);
         break;
       case "Graverobber":
-        advCovered = Math.min(3, ironGulletDots) + Math.min(1, p2.havenRatingTotal);
-        flawCovered = Math.min(2, sumFlaws((lo) => lo.includes("obvious predator")));
+        advCovered = consumeAdvFromPool(pool, ["merit:Iron Gullet"], 3) + consumeAdvFromPool(pool, ["haven"], 1);
+        flawCovered = consumeFlawFromPool(pool, ["obvious_predator"], 2);
         break;
       case "Grim Reaper":
-        advCovered = Math.min(1, alliesDots + influenceDots);
-        flawCovered = Math.min(1, preyExclDots);
+        advCovered = consumeAdvFromPool(pool, ["allies", "influence"], 1);
+        flawCovered = consumeFlawFromPool(pool, ["prey_exclusion"], 1);
         break;
       case "Montero":
-        advCovered = Math.min(2, retainersDots);
+        advCovered = consumeAdvFromPool(pool, ["retainers"], 2);
         break;
-      case "Osiris": {
-        advCovered = Math.min(3, fameDots + herdDots);
-        const osirisFlaws = enemyDots + sumFlaws((lo, raw) => getTraitCategory("f", raw).toLowerCase() === "mythic" || lo.startsWith("mythic,") || lo.includes("folkloric") || lo.includes("stalker"));
-        flawCovered = Math.min(2, osirisFlaws);
+      case "Osiris":
+        advCovered = consumeAdvFromPool(pool, ["fame", "herd"], 3);
+        flawCovered = consumeFlawFromPool(pool, ["osiris_flaw"], 2);
         break;
-      }
       case "Pursuer":
-        advCovered = Math.min(1, bloodhoundDots) + Math.min(1, contactsDots);
+        advCovered = consumeAdvFromPool(pool, ["merit:Bloodhound"], 1) + consumeAdvFromPool(pool, ["contacts"], 1);
         break;
       case "Roadside Killer":
-        advCovered = Math.min(2, herdDots);
-        flawCovered = Math.min(1, preyExclDots);
+        advCovered = consumeAdvFromPool(pool, ["herd"], 2);
+        flawCovered = consumeFlawFromPool(pool, ["prey_exclusion"], 1);
         break;
       case "Sandman":
-        advCovered = Math.min(1, resourcesDots);
+        advCovered = consumeAdvFromPool(pool, ["resources"], 1);
         break;
       case "Scene Queen":
-        advCovered = Math.min(1, fameDots) + Math.min(1, contactsDots);
-        flawCovered = Math.min(1, sumFlaws((lo) => lo.includes("disliked")) + preyExclDots);
+        advCovered = consumeAdvFromPool(pool, ["fame"], 1) + consumeAdvFromPool(pool, ["contacts"], 1);
+        flawCovered = consumeFlawFromPool(pool, ["flaw:Disliked", "prey_exclusion"], 1);
         break;
       case "Siren":
-        advCovered = Math.min(2, beautifulDots);
-        flawCovered = Math.min(1, enemyDots);
+        advCovered = consumeAdvFromPool(pool, ["merit:Beautiful"], 2);
+        flawCovered = consumeFlawFromPool(pool, ["enemies", "adversary"], 1);
         break;
-      case "Trapdoor": {
-        const h1 = Math.min(1, p2.havenRatingTotal);
-        const extraChoice = Math.min(1, Math.max(0, p2.havenPosDots - h1) + retainersDots + herdDots);
-        advCovered = h1 + extraChoice;
-        havenFlawCovered = Math.min(1, sumHavenFlaws((lo) => lo.includes("creepy") || lo.includes("haunted")));
+      case "Trapdoor":
+        advCovered = consumeAdvFromPool(pool, ["haven"], 1) + consumeAdvFromPool(pool, ["haven", "haven_merit", "retainers", "herd"], 1);
+        havenFlawCovered = consumeHavenFlawFromPool(pool, ["haven_flaw:Creepy", "haven_flaw:Haunted"], 1);
         break;
-      }
       default:
         advCovered = pt.advDots || 0;
         flawCovered = pt.flawDots || 0;
@@ -3287,6 +3559,108 @@
     return { advCovered, flawCovered, havenFlawCovered, advAlerts, flawAlerts, havenFlawAlerts };
   }
 
+  function evaluateLoresheetGrants(lsActive, pool) {
+    const res = {
+      grantAdvTotal: 0,
+      grantAdvCovered: 0,
+      equivAdvOffset: 0,
+      grantFlawTotal: 0,
+      grantFlawCovered: 0,
+      equivFlawOffset: 0,
+      grantHavenFlawTotal: 0,
+      grantHavenFlawCovered: 0,
+      statusCovered: 0,
+      infCovered: 0,
+      grantSummaries: [],
+      advAlerts: [],
+      flawAlerts: [],
+      havenFlawAlerts: [],
+      infoAlerts: [],
+    };
+    const specSort = (a, b) => {
+      const aAny = (a.targets || []).includes("any_bg") ? 100 : (a.targets || []).length;
+      const bAny = (b.targets || []).includes("any_bg") ? 100 : (b.targets || []).length;
+      return aAny - bAny;
+    };
+
+    // Pass 1: Direct permanent grants (added to budget and validated)
+    const directAdvs = lsActive.advGrants.filter((x) => x.mode === "grant").sort(specSort);
+    for (const g of directAdvs) {
+      res.grantAdvTotal += g.dots;
+      const cov = consumeAdvFromPool(pool, g.targets, g.dots, res);
+      res.grantAdvCovered += cov;
+      res.grantSummaries.push(g.source + " (+" + g.dots + " Adv: " + g.label + ")");
+      if (cov < g.dots) {
+        res.advAlerts.push(
+          "Loresheet grant - " + g.source + ": add " + g.label + " (" + cov + "/" + g.dots + " dots on sheet)."
+        );
+      }
+    }
+
+    const directFlaws = lsActive.flawGrants.filter((x) => x.mode === "grant").sort(specSort);
+    for (const g of directFlaws) {
+      res.grantFlawTotal += g.dots;
+      const cov = consumeFlawFromPool(pool, g.targets, g.dots);
+      res.grantFlawCovered += cov;
+      res.grantSummaries.push(g.source + " (+" + g.dots + " Flaw: " + g.label + ")");
+      if (cov < g.dots) {
+        res.flawAlerts.push(
+          "Loresheet Flaw - " + g.source + ": add " + g.label + " (" + cov + "/" + g.dots + " dots on sheet)."
+        );
+      }
+    }
+
+    const directHFlaws = lsActive.havenFlawGrants.filter((x) => x.mode === "grant").sort(specSort);
+    for (const g of directHFlaws) {
+      res.grantHavenFlawTotal += g.dots;
+      const cov = consumeHavenFlawFromPool(pool, g.targets, g.dots);
+      res.grantHavenFlawCovered += cov;
+      res.grantSummaries.push(g.source + " (+" + g.dots + " Haven Flaw: " + g.label + ")");
+      if (cov < g.dots) {
+        res.havenFlawAlerts.push(
+          "Loresheet Haven Flaw - " + g.source + ": add " + g.label + " (" + cov + "/" + g.dots + " on sheet)."
+        );
+      }
+    }
+
+    // Pass 2: Permanent "counts as / equivalent to" traits (offset only if written on Page 2)
+    const equivAdvs = lsActive.advGrants.filter((x) => x.mode === "equiv").sort(specSort);
+    for (const g of equivAdvs) {
+      const cov = consumeAdvFromPool(pool, g.targets, g.dots, res);
+      res.equivAdvOffset += cov;
+      if (cov > 0) {
+        res.infoAlerts.push(
+          g.source + ": " + g.label + " (offsetting " + cov + " " + (cov === 1 ? "dot" : "dots") + " listed on Page 2)."
+        );
+      } else {
+        res.infoAlerts.push(
+          g.source + ": counts as " + g.label + " (optional to list on Page 2; if added, up to " + g.dots + " matching " + (g.dots === 1 ? "dot" : "dots") + " will be credited)."
+        );
+      }
+    }
+
+    const equivFlaws = lsActive.flawGrants.filter((x) => x.mode === "equiv").sort(specSort);
+    for (const g of equivFlaws) {
+      const cov = consumeFlawFromPool(pool, g.targets, g.dots);
+      res.equivFlawOffset += cov;
+      if (cov > 0) {
+        res.infoAlerts.push(
+          g.source + ": " + g.label + " (tracked as " + cov + " Loresheet Flaw " + (cov === 1 ? "dot" : "dots") + " above base Flaws)."
+        );
+      } else {
+        res.infoAlerts.push(
+          g.source + ": counts as " + g.label + " (optional to list on Page 2)."
+        );
+      }
+    }
+
+    for (const note of lsActive.p2Notes) {
+      res.infoAlerts.push(note);
+    }
+
+    return res;
+  }
+
   function renderCCPage2() {
     const host = document.getElementById("cc-page2");
     if (!host) return;
@@ -3295,14 +3669,13 @@
     const ageKey = canonAge(STATE.fields.age);
     const clanKey = canonClan(STATE.fields.clan);
     const pt = getActivePTInfo();
+    const lsActive = collectActiveLoresheetGrants();
 
     const baseAdv = ageKey === "Mortal" ? 12 : (ageKey === "Ancillae" ? 9 : 7);
     const ptAdv = pt ? pt.advDots : 0;
-    const totalAdvBudget = baseAdv + ptAdv;
 
     const baseFlaw = ageKey === "Ancillae" ? 4 : 2;
     const ptFlaw = pt ? pt.flawDots : 0;
-    const totalFlawReq = baseFlaw + ptFlaw;
     const ptHavenFlawReq = pt ? pt.havenFlawDots : 0;
 
     let meritDots = 0;
@@ -3340,7 +3713,7 @@
 
     let bgAdvDots = 0;
     let bgFlawDots = 0;
-    let statusHigh = false;
+    let totalStatusDots = 0;
     let inf3Count = 0;
     const bgAdvEntries = [];
     const bgFlawEntries = [];
@@ -3359,20 +3732,26 @@
         bgAdvDots += eff;
         if (bName || eff > 0) bgAdvEntries.push({ lo: bLo, dots: eff });
       }
-      if ((bLo === "status" || bLo.startsWith("status ")) && d > 1) statusHigh = true;
-      if ((bLo === "influence" || bLo.startsWith("influence ")) && d >= 3) inf3Count++;
+      if (isBgNameMatch(bLo, "status")) totalStatusDots += d;
+      if (isBgNameMatch(bLo, "influence") && d >= 3) inf3Count++;
     }
     const totalFlawDots = flawDots + bgFlawDots;
 
     let havenRatingTotal = 0;
     let havenPosDots = 0;
     let havenFlawDots = 0;
+    const havenMeritEntries = [];
     const havenFlawEntries = [];
     for (let h = 1; h <= 2; h++) {
       const hr = STATE.dots["haven_" + h + "_rating_dot"] || 0;
       havenRatingTotal += hr;
       havenPosDots += hr;
-      for (let i = 1; i <= 4; i++) havenPosDots += STATE.dots["haven_" + h + "_merit_" + i + "_dot"] || 0;
+      for (let i = 1; i <= 4; i++) {
+        const hmVal = String(STATE.fields["haven_" + h + "_merit_" + i] || "").trim();
+        const hmd = STATE.dots["haven_" + h + "_merit_" + i + "_dot"] || 0;
+        havenPosDots += hmd;
+        if (hmVal || hmd > 0) havenMeritEntries.push({ lo: hmVal.toLowerCase(), dots: hmd });
+      }
       for (let j = 1; j <= 3; j++) {
         const hfVal = String(STATE.fields["haven_" + h + "_flaw_" + j] || "").trim();
         const hfd = STATE.dots["haven_" + h + "_flaw_" + j + "_dot"] || 0;
@@ -3407,40 +3786,71 @@
       }
     }
 
-    const ptCheck = evaluatePTRequirements(pt, {
+    // Shared pool: PT consumes first, then Loresheet direct grants, then Loresheet equivalents (no double-counting!)
+    const pool = buildP2RemainingPool({
       merits: meritEntries,
       flaws: flawEntries,
       bgAdvs: bgAdvEntries,
       bgFlaws: bgFlawEntries,
       havenRatingTotal,
-      havenPosDots,
+      havenMerits: havenMeritEntries,
       havenFlaws: havenFlawEntries,
     });
+    const ptCheck = evaluatePTRequirements(pt, pool);
+    const lsCheck = evaluateLoresheetGrants(lsActive, pool);
+
+    const lsAdvAdd = lsCheck.grantAdvTotal + lsCheck.equivAdvOffset;
+    const totalAdvBudget = baseAdv + ptAdv + lsAdvAdd;
+
+    const lsFlawAdd = lsCheck.grantFlawTotal + lsCheck.equivFlawOffset;
+    const totalFlawReq = baseFlaw + ptFlaw + lsFlawAdd;
+    const totalHavenFlawReq = ptHavenFlawReq + lsCheck.grantHavenFlawTotal;
+    const totalHavenFlawCovered = ptCheck.havenFlawCovered + lsCheck.grantHavenFlawCovered;
 
     const totalAdv = meritDots + bgAdvDots + havenPosDots + lsDots;
     const ptAdvMissing = ptAdv - ptCheck.advCovered;
+    const lsAdvMissing = lsCheck.grantAdvTotal - lsCheck.grantAdvCovered;
+    const totalAdvMissing = ptAdvMissing + lsAdvMissing;
+    const freeAdvSpent = totalAdv - ptCheck.advCovered - lsCheck.grantAdvCovered - lsCheck.equivAdvOffset;
+
     const ptFlawMissing = ptFlaw - ptCheck.flawCovered;
-    const freeAdvSpent = totalAdv - ptCheck.advCovered;
+    const lsFlawMissing = lsCheck.grantFlawTotal - lsCheck.grantFlawCovered;
+    const totalFlawMissing = ptFlawMissing + lsFlawMissing;
 
     let advTone;
-    if (ptAdvMissing > 0) {
+    if (totalAdvMissing > 0) {
       advTone = freeAdvSpent > baseAdv ? "err" : "warn";
     } else {
       advTone = totalAdv === totalAdvBudget ? "ok" : (totalAdv < totalAdvBudget ? "warn" : "info");
     }
-    const flawTone = (totalFlawDots >= totalFlawReq && ptFlawMissing === 0) ? "ok" : "warn";
+    const flawTone = (totalFlawDots >= totalFlawReq && totalFlawMissing === 0) ? "ok" : "warn";
 
-    let advLabel = ptAdv > 0
-      ? "Advantages: " + totalAdv + "/" + totalAdvBudget + " (" + baseAdv + " base + " + ptAdv + " " + pt.name + ")"
+    const advBreakParts = [baseAdv + " base"];
+    if (ptAdv > 0) advBreakParts.push(ptAdv + " " + pt.name);
+    if (lsAdvAdd > 0) advBreakParts.push(lsAdvAdd + " Loresheets");
+
+    let advLabel = advBreakParts.length > 1
+      ? "Advantages: " + totalAdv + "/" + totalAdvBudget + " (" + advBreakParts.join(" + ") + ")"
       : "Advantages: " + totalAdv + "/" + totalAdvBudget;
-    if (ptAdvMissing > 0) {
-      advLabel = "Advantages: " + totalAdv + "/" + totalAdvBudget + " (missing " + ptAdvMissing + " " + pt.name + " " + (ptAdvMissing === 1 ? "dot" : "dots") + ")";
+    if (totalAdvMissing > 0) {
+      const missParts = [];
+      if (ptAdvMissing > 0) missParts.push(ptAdvMissing + " " + pt.name);
+      if (lsAdvMissing > 0) missParts.push(lsAdvMissing + " Loresheet");
+      advLabel = "Advantages: " + totalAdv + "/" + totalAdvBudget + " (missing " + missParts.join(" + ") + " " + (totalAdvMissing === 1 ? "dot" : "dots") + ")";
     }
-    let flawLabel = ptFlaw > 0
-      ? "Flaws: " + totalFlawDots + "/" + totalFlawReq + " min (" + baseFlaw + " base + " + ptFlaw + " " + pt.name + ")"
+
+    const flawBreakParts = [baseFlaw + " base"];
+    if (ptFlaw > 0) flawBreakParts.push(ptFlaw + " " + pt.name);
+    if (lsFlawAdd > 0) flawBreakParts.push(lsFlawAdd + " Loresheets");
+
+    let flawLabel = flawBreakParts.length > 1
+      ? "Flaws: " + totalFlawDots + "/" + totalFlawReq + " min (" + flawBreakParts.join(" + ") + ")"
       : "Flaws: " + totalFlawDots + "/" + totalFlawReq + " min";
-    if (ptFlawMissing > 0) {
-      flawLabel = "Flaws: " + totalFlawDots + "/" + totalFlawReq + " min (missing " + ptFlawMissing + " " + pt.name + " " + (ptFlawMissing === 1 ? "dot" : "dots") + ")";
+    if (totalFlawMissing > 0) {
+      const missF = [];
+      if (ptFlawMissing > 0) missF.push(ptFlawMissing + " " + pt.name);
+      if (lsFlawMissing > 0) missF.push(lsFlawMissing + " Loresheet");
+      flawLabel = "Flaws: " + totalFlawDots + "/" + totalFlawReq + " min (missing " + missF.join(" + ") + " " + (totalFlawMissing === 1 ? "dot" : "dots") + ")";
     }
 
     const chips = [
@@ -3449,9 +3859,12 @@
       ccChip(flawLabel, flawTone),
       ccChip("General Loresheets: " + genLsCount + "/2 max", genLsCount <= 2 ? "ok" : "err"),
     ];
-    if (ptHavenFlawReq > 0) {
-      const hfOk = ptCheck.havenFlawCovered >= ptHavenFlawReq;
-      chips.push(ccChip(pt.name + " Haven Flaw: " + ptCheck.havenFlawCovered + "/" + ptHavenFlawReq, hfOk ? "ok" : "warn"));
+    if (totalHavenFlawReq > 0) {
+      const hfOk = totalHavenFlawCovered >= totalHavenFlawReq;
+      const hfName = (ptHavenFlawReq > 0 && lsCheck.grantHavenFlawTotal > 0)
+        ? "Required Haven Flaws"
+        : (ptHavenFlawReq > 0 ? pt.name + " Haven Flaw" : "Loresheet Haven Flaw");
+      chips.push(ccChip(hfName + ": " + totalHavenFlawCovered + "/" + totalHavenFlawReq, hfOk ? "ok" : "warn"));
     }
 
     if (clanKey === "Thin-Blooded") {
@@ -3468,10 +3881,19 @@
     for (const msg of ptCheck.advAlerts) {
       alerts.push(ccAlert(msg, freeAdvSpent > baseAdv ? "err" : "warn"));
     }
+    for (const msg of lsCheck.advAlerts) {
+      alerts.push(ccAlert(msg, freeAdvSpent > baseAdv ? "err" : "warn"));
+    }
     for (const msg of ptCheck.flawAlerts) {
       alerts.push(ccAlert(msg, "warn"));
     }
+    for (const msg of lsCheck.flawAlerts) {
+      alerts.push(ccAlert(msg, "warn"));
+    }
     for (const msg of ptCheck.havenFlawAlerts) {
+      alerts.push(ccAlert(msg, "warn"));
+    }
+    for (const msg of lsCheck.havenFlawAlerts) {
       alerts.push(ccAlert(msg, "warn"));
     }
     if (ageKey === "Ancillae" && !hasArchaicFlaw) {
@@ -3489,25 +3911,40 @@
     if (forbiddenCcLs.length) {
       alerts.push(ccAlert(forbiddenCcLs.join(", ") + " cannot be taken at Character Creation.", "err"));
     }
-    if (statusHigh) {
+    if (totalStatusDots > 1 + lsCheck.statusCovered) {
       alerts.push(ccAlert("Montreal rule: maximum 1 dot of Sect Status at Character Creation.", "err"));
     }
-    if (inf3Count === 1) {
+    if (inf3Count === 1 && lsCheck.infCovered < 3) {
       alerts.push(ccAlert("Influence 3 at Character Creation is rare and heavily scrutinized by Staff.", "warn"));
-    } else if (inf3Count > 1) {
+    } else if (inf3Count > 1 && lsCheck.infCovered < 3) {
       alerts.push(ccAlert("Multiple Influences at 3 dots are not allowed at Character Creation.", "err"));
     }
+    for (const msg of lsCheck.infoAlerts) {
+      alerts.push(ccAlert(msg, "info"));
+    }
+
+    const advDescParts = [baseAdv + " base"];
+    if (ptAdv > 0) advDescParts.push(ptAdv + " from " + pt.name + ": " + pt.advLabel);
+    if (lsAdvAdd > 0) advDescParts.push(lsAdvAdd + " from Loresheets");
+    const flawDescParts = [baseFlaw + " base"];
+    if (ptFlaw > 0) flawDescParts.push(ptFlaw + " from " + pt.name + ": " + pt.flawLabel);
+    if (lsFlawAdd > 0) flawDescParts.push(lsFlawAdd + " from Loresheets");
 
     const ruleItems = [
       el("li", {
         html: "<strong>Budgets:</strong> <strong>" + totalAdvBudget + " Advantage dots</strong>" +
-          (ptAdv > 0 ? " (" + baseAdv + " base + " + ptAdv + " from " + pt.name + ": " + pt.advLabel + ")" : "") +
+          (advDescParts.length > 1 ? " (" + advDescParts.join(" + ") + ")" : "") +
           ", and at least <strong>" + totalFlawReq + " Flaw dots</strong>" +
-          (ptFlaw > 0 ? " (" + baseFlaw + " base + " + ptFlaw + " from " + pt.name + ": " + pt.flawLabel + ")" : "") +
+          (flawDescParts.length > 1 ? " (" + flawDescParts.join(" + ") + ")" : "") +
           ".",
       }),
       el("li", { html: "<strong>Allies:</strong> Every Ally starts with 1 free Reliability dot (cost = Effectiveness + Reliability - 1)." }),
     ];
+    if (lsCheck.grantSummaries.length) {
+      ruleItems.push(el("li", {
+        html: "<strong>Active Loresheet Grants:</strong> " + lsCheck.grantSummaries.join("; ") + ".",
+      }));
+    }
 
     host.appendChild(el("div", { class: "cc-head" }, [
       el("span", { class: "cc-title", text: "Character Creation: Advantages, Flaws, Loresheets & Havens" }),
@@ -3653,6 +4090,14 @@
     }
 
     const ritualAlerts = [];
+    const lsP3 = collectActiveLoresheetGrants();
+    for (const msg of lsP3.p3Notes) {
+      alerts.push(ccAlert(msg, "info"));
+    }
+    for (const msg of lsP3.p3RitualNotes) {
+      alerts.push(ccAlert(msg, "info"));
+      ritualAlerts.push(ccAlert(msg, "info"));
+    }
     if (hasBS) {
       const msg = hasBSL1
         ? "Blood Sorcery: Free Level 1 Ritual included."
