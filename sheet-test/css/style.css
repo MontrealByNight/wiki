@@ -1353,6 +1353,36 @@ textarea::placeholder {
   font-style: italic;
 }
 
+.combo-opt.is-disabled {
+  cursor: not-allowed;
+  opacity: 0.72;
+  color: #ff919e;
+  background: rgba(223, 59, 80, 0.08);
+}
+
+.combo-opt.is-disabled:hover {
+  background: rgba(223, 59, 80, 0.08);
+  color: #ff919e;
+}
+
+.combo-opt-strike {
+  text-decoration: line-through;
+  text-decoration-thickness: 1.5px;
+  text-decoration-color: #ff5c72;
+}
+
+.combo-banned-tag {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-size: 0.63rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: #fff;
+  background: #b82237;
+  padding: 1px 6px;
+  border-radius: 4px;
+  flex-shrink: 0;
+}
+
 .combo-opt.is-header {
   padding: 5px 8px 3px;
   font-family: "MBN Cormorant", Georgia, serif;
@@ -1693,9 +1723,9 @@ textarea::placeholder {
 
 .ls-power-row {
   display: grid;
-  grid-template-columns: 18px minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   margin-top: 6px;
 }
 

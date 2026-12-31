@@ -281,46 +281,27 @@
       const lsName = (f["loresheet_" + b + "_name"] || "").trim();
       setCombo(form, "loresheet_" + b + "_name", lsName, goudyFont);
       const lsRows = lsName && data.loresheets[cat] ? data.loresheets[cat][lsName] : null;
+      const lsOpts = lsRows
+        ? [" "].concat(lsRows.map((p) => (p[1] === 1 ? p[0] + " - BANNED POWER" : p[0])))
+        : [" "];
 
       for (let r = 1; r <= 5; r++) {
         const entryName = "loresheet_" + b + "_entry_" + r;
         const strikeName = "loresheet_" + b + "_strike_" + r;
-        const val = f[entryName] || "";
-        const rowMeta = lsRows ? lsRows[r - 1] : null;
-        const isBanned = !!(rowMeta && rowMeta[1] === 1 && val.indexOf("BANNED POWER") !== -1);
+        const val = String(f[entryName] || "").trim();
+        const isBanned = val.indexOf("BANNED POWER") !== -1;
+
+        try {
+          const dd = form.getDropdown(entryName);
+          if (lsRows) dd.setOptions(lsOpts);
+        } catch (_e) {}
 
         applyDots(form, entryName + "_dot", 1, 5, isBanned ? 0 : (dots[entryName + "_dot"] || 0));
-
-        if (isBanned) {
-          const fs = rowMeta[2] || 9.0;
-          const strikeW = rowMeta[3] || 55.0;
-          const yMid = geom.loresheet_strike_y_pdf[String(b)][r - 1];
-          const x0 = geom.loresheet_strike_x0;
-
-          if (flatten) {
-            setText(form, entryName, "", goudyFont, true);
-            safeRemoveField(form, strikeName);
-            bannedOverlaysToDraw.push({ text: val, fs, x0, yMid, strikeW });
-          } else {
-            try {
-              const tf = form.getTextField(entryName);
-              const bannedDA = PDFString.of("/GoudyBold " + fs.toFixed(2) + " Tf 0.68 0 0 rg");
-              tf.setText(val);
-              tf.acroField.dict.set(PDFName.of("DA"), bannedDA);
-              tf.updateAppearances(goudyFont);
-              tf.acroField.dict.set(PDFName.of("DA"), bannedDA);
-              const sf = form.getField(strikeName);
-              setWidgetRect(sf, [x0, yMid - 1.0, x0 + strikeW, yMid + 1.0]);
-              setWidgetFlag(sf, 4);
-            } catch (_e) {}
-          }
+        setCombo(form, entryName, val, goudyFont);
+        if (flatten) {
+          safeRemoveField(form, strikeName);
         } else {
-          setText(form, entryName, val, goudyFont);
-          if (flatten) {
-            safeRemoveField(form, strikeName);
-          } else {
-            try { setWidgetFlag(form.getField(strikeName), 6); } catch (_e) {}
-          }
+          try { setWidgetFlag(form.getField(strikeName), 6); } catch (_e) {}
         }
       }
     }
