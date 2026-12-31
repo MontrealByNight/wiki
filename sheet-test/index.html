@@ -15,21 +15,48 @@
         <img src="./assets/logo_web.png" alt="Montreal By Night" class="brand-logo" />
         <div class="brand-text">
           <div class="brand-title">MONTREAL BY NIGHT</div>
-          <div class="brand-sub">V5 Character Sheet Builder <span class="badge-test">ST TEST</span></div>
+          <div class="brand-sub">V5 Character Sheet Builder <span class="badge-test">OPEN TEST</span></div>
         </div>
+        <a
+          class="wiki-banner"
+          href="https://montreal-by-night.gitbook.io/mtrwiki/"
+          target="_blank"
+          rel="noopener noreferrer"
+          title="Open the Montreal By Night Wiki in a new tab"
+        >
+          <svg class="wiki-banner-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/>
+            <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/>
+          </svg>
+          <span class="wiki-banner-copy">
+            <span class="wiki-banner-title">MBN Wiki</span>
+            <span class="wiki-banner-sub">Rules &amp; Lore</span>
+          </span>
+          <svg class="wiki-banner-ext" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M7 17L17 7"/>
+            <path d="M7 7h10v10"/>
+          </svg>
+        </a>
       </div>
 
       <div class="topbar-actions">
+        <button type="button" class="btn btn-cc-toggle active" id="btn-cc-guide" aria-pressed="true" title="Show or hide Montreal by Night Character Creation helper and live trackers">
+          <span class="cc-dot-ind"></span>
+          <span id="lbl-cc-guide">Character Creation Helper: ON</span>
+        </button>
+
         <button type="button" class="btn btn-primary" id="btn-export-pdf" title="Download a filled, editable 4-page Montreal By Night PDF">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
           <span>Download PDF</span>
         </button>
 
-        <div class="btn-group">
-          <button type="button" class="btn btn-ghost" id="btn-save-json" title="Save sheet data as a .json file to edit later">Save JSON</button>
-          <button type="button" class="btn btn-ghost" id="btn-load-json" title="Load a previously saved .json file">Load JSON</button>
-          <button type="button" class="btn btn-ghost" id="btn-import-pdf" title="Import values from a previously exported editable MBN PDF">Import PDF</button>
-          <button type="button" class="btn btn-danger-ghost" id="btn-reset" title="Clear all fields and start a blank sheet">Reset</button>
+        <div class="btn-group util-bar">
+          <button type="button" class="btn btn-util" id="btn-import-pdf" title="Import values from a previously exported editable MBN PDF">Import PDF</button>
+          <span class="util-sep" aria-hidden="true"></span>
+          <button type="button" class="btn btn-util btn-util-muted" id="btn-save-json" title="Save sheet data as a .json file to edit later">Save JSON</button>
+          <button type="button" class="btn btn-util btn-util-muted" id="btn-load-json" title="Load a previously saved .json file">Load JSON</button>
+          <span class="util-sep" aria-hidden="true"></span>
+          <button type="button" class="btn btn-util btn-util-danger" id="btn-reset" title="Clear all fields and start a blank sheet">Reset</button>
         </div>
 
         <input type="file" id="file-load-json" accept=".json,application/json" hidden />
@@ -56,12 +83,10 @@
         </div>
 
         <div class="dot-summary" id="dot-summary" aria-live="polite">
-          <span>Attr: <strong id="sum-attr">9</strong></span>
+          <span>Attributes: <strong id="sum-attr">9</strong></span>
           <span>Skills: <strong id="sum-skills">0</strong></span>
-          <span>Merits: <strong id="sum-merits">0</strong></span>
-          <span>Flaws: <strong id="sum-flaws">0</strong></span>
-          <span>BG: <strong id="sum-bg">0</strong></span>
-          <span>Disc: <strong id="sum-disc">0</strong></span>
+          <span>Advantages: <strong id="sum-adv">0</strong></span>
+          <span>Disciplines: <strong id="sum-disc">0</strong></span>
         </div>
       </div>
     </nav>
@@ -79,9 +104,10 @@
           <h2>Identity</h2>
           <span class="pill pill-muted">Chronicle: Montreal By Night</span>
         </div>
+        <div class="cc-box" id="cc-identity"></div>
         <div class="grid-3">
           <div class="field">
-            <label for="f-name">Name</label>
+            <label for="f-name">Character Name</label>
             <input type="text" id="f-name" data-field="name" placeholder="Character name" autocomplete="off" />
           </div>
           <div class="field">
@@ -94,8 +120,8 @@
           </div>
 
           <div class="field">
-            <label for="f-concept">Concept</label>
-            <input type="text" id="f-concept" data-field="concept" placeholder="Character concept" autocomplete="off" />
+            <label for="f-concept">Player Name</label>
+            <input type="text" id="f-concept" data-field="concept" placeholder="Player / Discord name" autocomplete="off" />
           </div>
           <div class="field">
             <label for="f-age">Age</label>
@@ -103,7 +129,7 @@
           </div>
           <div class="field">
             <label for="f-generation">Generation</label>
-            <input type="text" id="f-generation" data-field="generation" placeholder="e.g. 12th" autocomplete="off" />
+            <div id="mount-generation"></div>
           </div>
 
           <div class="field">
@@ -125,8 +151,8 @@
       <div class="card">
         <div class="card-header">
           <h2>Attributes</h2>
-          <span class="hint">First dot is permanently filled</span>
         </div>
+        <div class="cc-box" id="cc-attributes"></div>
         <div class="grid-3 attr-grid" id="mount-attributes"></div>
       </div>
 
@@ -134,12 +160,13 @@
       <div class="card">
         <div class="card-header">
           <h2>Skills</h2>
-          <span class="hint">Click dots to set rating; type specialties inline</span>
         </div>
+        <div class="cc-box" id="cc-skills"></div>
         <div class="grid-3 skill-grid" id="mount-skills"></div>
       </div>
 
       <!-- Tenets / Touchstones / Clan Bane -->
+      <div class="cc-box" id="cc-tenets"></div>
       <div class="grid-3 equal-cards">
         <div class="card">
           <div class="card-header">
@@ -183,7 +210,6 @@
           <div class="card">
             <div class="card-header">
               <h2>Notes</h2>
-              <span class="hint">Multiline notes / XP log</span>
             </div>
             <div id="mount-notes"></div>
           </div>
@@ -193,11 +219,12 @@
           <div class="card-header">
             <h2>Trackers &amp; Blood</h2>
           </div>
+          <div class="cc-box cc-box-compact" id="cc-trackers"></div>
 
           <div class="tracker-block">
             <div class="tracker-head">
               <span class="tracker-title">Health</span>
-              <span class="pill pill-subtle" id="pill-health">4 (Sta 1 + 3)</span>
+              <span class="pill pill-subtle" id="pill-health">4</span>
             </div>
             <div id="mount-health"></div>
           </div>
@@ -205,7 +232,7 @@
           <div class="tracker-block">
             <div class="tracker-head">
               <span class="tracker-title">Willpower</span>
-              <span class="pill pill-subtle" id="pill-willpower">2 (Com 1 + Res 1)</span>
+              <span class="pill pill-subtle" id="pill-willpower">2</span>
             </div>
             <div id="mount-willpower"></div>
           </div>
@@ -261,6 +288,7 @@
 
     <!-- ==================== PAGE 2 ==================== -->
     <section class="sheet-page" id="page-2" data-page="2">
+      <div class="cc-box cc-box-banner" id="cc-page2"></div>
       <div class="grid-2-uneven">
         <!-- Left column: Merits, Flaws, Loresheets -->
         <div class="stack-md">
@@ -269,7 +297,7 @@
               <h2>Merits</h2>
               <span class="pill pill-subtle" id="pill-merit-clan">Universal</span>
             </div>
-            <div class="hint-line">Auto-fills V5 dot values (still editable). Type custom specifics after the name if needed.</div>
+            <div class="hint-line">The dots are auto filled but can be edited manually. You can add specifics by typing.</div>
             <div class="stack-sm" id="mount-merits"></div>
           </div>
 
@@ -278,14 +306,13 @@
               <h2>Flaws</h2>
               <span class="pill pill-subtle" id="pill-flaw-clan">Universal</span>
             </div>
-            <div class="hint-line">Auto-fills V5 dot values (editable). Add details like <em>Mythic, Folkloric Block (Garlic)</em>. Picking <em>Twice-Cursed</em> updates Page 1 Clan Bane.</div>
+            <div class="hint-line">The dots are auto filled but can be edited manually. You can add specifics by typing. [example: <em>Mythic, Folkloric Block (Garlic)</em>]</div>
             <div class="stack-sm" id="mount-flaws"></div>
           </div>
 
           <div class="card">
             <div class="card-header">
               <h2>Loresheets</h2>
-              <span class="hint">Blocks 1-3: General | Block 4: Bloodline / Descendant Of (clan-filtered)</span>
             </div>
             <div class="stack-md" id="mount-loresheets"></div>
           </div>
@@ -296,7 +323,6 @@
           <div class="card">
             <div class="card-header">
               <h2>Backgrounds</h2>
-              <span class="hint">10 blocks (4 lines each) | Selecting Allies reveals Reliability (1 free dot, max 3) &amp; caps Effectiveness at 4</span>
             </div>
             <div class="grid-2 bg-grid" id="mount-backgrounds"></div>
           </div>
@@ -304,7 +330,6 @@
           <div class="card">
             <div class="card-header">
               <h2>Havens</h2>
-              <span class="hint">2 independent Havens (all ratings, merits &amp; flaws capped at 3 dots)</span>
             </div>
             <div class="grid-2 havens-grid" id="mount-havens"></div>
           </div>
@@ -319,10 +344,10 @@
 
     <!-- ==================== PAGE 3 ==================== -->
     <section class="sheet-page" id="page-3" data-page="3">
+      <div class="cc-box cc-box-banner" id="cc-page3"></div>
       <div class="card">
         <div class="card-header">
           <h2>Disciplines</h2>
-          <span class="hint">Includes Amalgam &amp; Clan reminders (never locked out) plus all 3 Thin-Blood Alchemy methods</span>
         </div>
         <div class="grid-3 disc-grid" id="mount-disciplines"></div>
       </div>
@@ -330,16 +355,16 @@
       <div class="card">
         <div class="card-header">
           <h2>Rituals, Ceremonies &amp; Formulae</h2>
-          <span class="pill pill-gold" id="pill-ritual-filter">All (BS, Ob &amp; TBA)</span>
+          <span class="pill pill-gold" id="pill-ritual-filter">Select BS, Oblivion, or TBA</span>
         </div>
-        <div class="hint-line">Auto-fills Level (1-5) and dynamically filters to whichever Blood Sorcery, Oblivion, and Thin-Blood Alchemy methods you pick above.</div>
+        <div class="cc-box cc-box-compact hidden" id="cc-rituals"></div>
+        <div class="hint-line" id="ritual-empty-hint">Select Blood Sorcery, Oblivion, or Thin-Blood Alchemy to see the available resources.</div>
         <div class="grid-2" id="mount-rituals"></div>
       </div>
 
       <div class="card">
         <div class="card-header">
           <h2>Blood Bonds / Vinculi</h2>
-          <span class="hint">12 slots</span>
         </div>
         <div class="grid-2" id="mount-blood-bonds"></div>
       </div>
@@ -386,7 +411,6 @@
       <div class="card">
         <div class="card-header">
           <h2>History</h2>
-          <span class="hint">Continuous multiline field (fits 12 lines on PDF)</span>
         </div>
         <div id="mount-history"></div>
       </div>
@@ -441,6 +465,18 @@
   <footer class="site-footer">
     <span>Montreal By Night (V5) Character Sheet Builder &middot; Autosaved locally in your browser &middot; Export editable PDF anytime</span>
   </footer>
+
+  <!-- Reset Confirmation Modal -->
+  <div class="modal-backdrop hidden" id="reset-modal" role="dialog" aria-modal="true" aria-labelledby="reset-modal-title">
+    <div class="modal-card">
+      <h3 class="modal-title" id="reset-modal-title">Reset Character Sheet?</h3>
+      <p class="modal-body">This will clear all fields, dots, selections, and uploaded images back to a blank sheet and erase your local autosave. This cannot be undone.</p>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-secondary" id="btn-reset-cancel">Cancel</button>
+        <button type="button" class="btn btn-danger" id="btn-reset-confirm">Yes, Reset Sheet</button>
+      </div>
+    </div>
+  </div>
 
   <!-- Toast Notification -->
   <div class="toast-container" id="toast-container" aria-live="polite"></div>

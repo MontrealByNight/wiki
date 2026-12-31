@@ -4,8 +4,12 @@
 
   const STORAGE_KEY = "mbn_v5_sheet_state_v2";
   const LEGACY_STORAGE_KEY = "mbn_v5_sheet_state_v1";
+  const CC_GUIDE_KEY = "mbn_v5_cc_guide_on";
+  const CC_SKILL_PRESET_KEY = "mbn_v5_cc_skill_preset";
   let DATA = null;
   let STATE = null;
+  let ccGuideOn = true;
+  let ccSkillPreset = "auto";
 
   // Registry of mounted dynamic components for live syncing
   const combos = {};
@@ -92,6 +96,7 @@
         tenet_5_humanity8: "",
         tenet_6_humanity9: "",
         clan_bane: "",
+        desc_languages: "",
         desc_notes: "",
         notes: "",
         resonance: "",
@@ -453,7 +458,7 @@
   }
 
   function formatRitualMaskLabel(mask) {
-    if (mask === "00000") return "All (BS, Ob & 3x TBA)";
+    if (mask === "00000") return "Select BS, Oblivion, or TBA";
     const parts = [];
     if (mask.charAt(0) === "1") parts.push("Blood Sorcery");
     if (mask.charAt(1) === "1") parts.push("Oblivion");
@@ -466,13 +471,13 @@
   }
 
   function buildRitualOptions(mask) {
-    let bs = mask.charAt(0) === "1";
-    let ob = mask.charAt(1) === "1";
-    let ath = mask.charAt(2) === "1";
-    let cal = mask.charAt(3) === "1";
-    let fix = mask.charAt(4) === "1";
+    const bs = mask.charAt(0) === "1";
+    const ob = mask.charAt(1) === "1";
+    const ath = mask.charAt(2) === "1";
+    const cal = mask.charAt(3) === "1";
+    const fix = mask.charAt(4) === "1";
     if (!bs && !ob && !ath && !cal && !fix) {
-      bs = true; ob = true; ath = true; cal = true; fix = true;
+      return [];
     }
     const rc = DATA.rc_buckets;
     const items = [];
@@ -617,7 +622,7 @@
         menu.appendChild(el("div", {
           class: "combo-empty",
           text: editable
-            ? (items.length ? "No exact match - keep typing to use custom text" : "Pick parent option first, or type custom text")
+            ? (items.length ? "No exact match - keep typing to use custom text" : (opts.emptyText || "Pick parent option first, or type custom text"))
             : "No matches",
         }));
       }
@@ -904,12 +909,7 @@
 
   function updateHealthPill() {
     const count = (STATE.boxes.health || []).filter(Boolean).length;
-    const sta = STATE.dots.attr_stamina || 1;
-    const res = getResilienceBonus();
-    const text = res > 0
-      ? count + " (Sta " + sta + " + 3 + Res " + res + ")"
-      : count + " (Sta " + sta + " + 3)";
-    document.getElementById("pill-health").textContent = text;
+    document.getElementById("pill-health").textContent = count;
   }
 
   function updateHealthAuto() {
@@ -931,9 +931,7 @@
 
   function updateWillpowerPill() {
     const count = (STATE.boxes.willpower || []).filter(Boolean).length;
-    const com = STATE.dots.attr_composure || 1;
-    const res = STATE.dots.attr_resolve || 1;
-    document.getElementById("pill-willpower").textContent = count + " (Com " + com + " + Res " + res + ")";
+    document.getElementById("pill-willpower").textContent = count;
   }
 
   function updateWillpowerAuto() {
@@ -1321,6 +1319,8 @@
 
   function syncRitualChoicesUI(forceUpdate) {
     const mask = getRitualMask();
+    const emptyHint = document.getElementById("ritual-empty-hint");
+    if (emptyHint) emptyHint.classList.toggle("hidden", mask !== "00000");
     if (!forceUpdate && mask === lastRitMask) return;
     lastRitMask = mask;
     const opts = buildRitualOptions(mask);
@@ -1408,7 +1408,7 @@
   }
 
   function updateDotSummary() {
-    let attr = 0, skills = 0, merits = 0, flaws = 0, bg = 0, disc = 0;
+    let attr = 0, skills = 0, adv = 0, disc = 0;
     for (const cat of Object.keys(DATA.config.attributes)) {
       for (const a of DATA.config.attributes[cat]) attr += STATE.dots["attr_" + a.toLowerCase()] || 1;
     }
@@ -1416,23 +1416,1161 @@
       for (const s of DATA.config.skills[cat]) skills += STATE.dots["skill_" + s.toLowerCase().replace(/\s+/g, "_")] || 0;
     }
     for (let i = 1; i <= 7; i++) {
-      merits += STATE.dots["merit_" + i + "_dot"] || 0;
-      flaws += STATE.dots["flaw_" + i + "_dot"] || 0;
+      const mLo = String(STATE.fields["merit_" + i] || "").trim().toLowerCase();
+      if (!mLo.startsWith("thin-blood,")) {
+        adv += STATE.dots["merit_" + i + "_dot"] || 0;
+      }
     }
     for (let b = 1; b <= 10; b++) {
-      bg += STATE.dots["background_" + b + "_dot"] || 0;
-      if (isAllyBg(STATE.fields["background_" + b])) {
-        bg += Math.max(0, (STATE.dots["background_" + b + "_rel_dot"] || 1) - 1);
+      const bName = STATE.fields["background_" + b] || "";
+      const bd = STATE.dots["background_" + b + "_dot"] || 0;
+      if (!isBgFlawName(bName)) {
+        adv += bd;
+        if (isAllyBg(bName)) {
+          adv += Math.max(0, (STATE.dots["background_" + b + "_rel_dot"] || 1) - 1);
+        }
+      }
+    }
+    for (let h = 1; h <= 2; h++) {
+      adv += STATE.dots["haven_" + h + "_rating_dot"] || 0;
+      for (let i = 1; i <= 4; i++) adv += STATE.dots["haven_" + h + "_merit_" + i + "_dot"] || 0;
+    }
+    for (let b = 1; b <= 4; b++) {
+      for (let r = 1; r <= 5; r++) {
+        adv += STATE.dots["loresheet_" + b + "_entry_" + r + "_dot"] || 0;
       }
     }
     for (let d = 1; d <= 12; d++) disc += STATE.dots["discipline_" + d + "_dot"] || 0;
 
     document.getElementById("sum-attr").textContent = attr;
     document.getElementById("sum-skills").textContent = skills;
-    document.getElementById("sum-merits").textContent = merits;
-    document.getElementById("sum-flaws").textContent = flaws;
-    document.getElementById("sum-bg").textContent = bg;
+    document.getElementById("sum-adv").textContent = adv;
     document.getElementById("sum-disc").textContent = disc;
+    updateCCGuide();
+  }
+
+  /* ---------- Live Character Creation (CC) Guide & Trackers ---------- */
+  const CC_CLAN_DISCIPLINES = {
+    "Banu Haqim": ["Blood Sorcery", "Celerity", "Obfuscate"],
+    "Brujah": ["Celerity", "Potence", "Presence"],
+    "Gangrel": ["Animalism", "Fortitude", "Protean"],
+    "Hecata": ["Auspex", "Fortitude", "Oblivion"],
+    "Lasombra": ["Dominate", "Oblivion", "Potence"],
+    "Malkavian": ["Auspex", "Dominate", "Obfuscate"],
+    "Ministry": ["Obfuscate", "Presence", "Protean"],
+    "Nosferatu": ["Animalism", "Obfuscate", "Potence"],
+    "Ravnos": ["Animalism", "Obfuscate", "Presence"],
+    "Salubri": ["Auspex", "Dominate", "Fortitude"],
+    "Toreador": ["Auspex", "Celerity", "Presence"],
+    "Tremere": ["Auspex", "Blood Sorcery", "Dominate"],
+    "Tzimisce": ["Animalism", "Dominate", "Protean"],
+    "Ventrue": ["Dominate", "Fortitude", "Presence"],
+  };
+
+  const CC_SKILL_PRESETS = {
+    joat: {
+      id: "joat",
+      name: "Jack of All Trades",
+      short: "1x3, 8x2, 10x1",
+      dots: 29,
+      skills: 19,
+      arr: [3, 2, 2, 2, 2, 2, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0],
+    },
+    balanced: {
+      id: "balanced",
+      name: "Balanced",
+      short: "3x3, 5x2, 7x1",
+      dots: 26,
+      skills: 15,
+      arr: [3, 3, 3, 2, 2, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    },
+    specialist: {
+      id: "specialist",
+      name: "Specialist",
+      short: "1x4, 3x3, 3x2, 3x1",
+      dots: 22,
+      skills: 10,
+      arr: [4, 3, 3, 3, 2, 2, 2, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    },
+  };
+
+  // All 17 allowed Montreal by Night Predator Types (from Corebook, Players Guide & Hunting in Montreal)
+  const CC_PREDATOR_TYPES = {
+    "Alleycat": {
+      specs: [
+        { skill: "intimidation", match: ["stickup", "stickups", "stick-up", "stick-ups", "stick up", "stick ups"] },
+        { skill: "brawl", match: ["grappling", "grapple"] },
+      ],
+      specLabel: "Intimidation (Stickups) or Brawl (Grappling)",
+      discs: ["Celerity", "Potence"],
+      advDots: 3,
+      advLabel: "Contacts 3 (Criminal)",
+      flawDots: 0,
+      havenFlawDots: 0,
+      flawLabel: "None (-1 Humanity)",
+      bpBonus: 0,
+    },
+    "Bagger": {
+      specs: [
+        { skill: "larceny", match: ["lockpicking", "lock picking", "lock-picking", "lockpick", "locks"] },
+        { skill: "streetwise", match: ["black market", "blackmarket", "black-market"] },
+      ],
+      specLabel: "Larceny (Lockpicking) or Streetwise (Black Market)",
+      discs: ["Obfuscate", "Blood Sorcery", "Oblivion"],
+      advDots: 3,
+      advLabel: "Iron Gullet 3",
+      flawDots: 2,
+      havenFlawDots: 0,
+      flawLabel: "Enemy 2",
+      bpBonus: 0,
+    },
+    "Blood Leech": {
+      specs: [
+        { skill: "brawl", match: ["kindred", "vampire", "vampires", "cainite", "cainites"] },
+        { skill: "stealth", match: ["kindred", "vampire", "vampires", "cainite", "cainites"] },
+      ],
+      specLabel: "Brawl (Kindred) or Stealth (Against Kindred)",
+      discs: ["Celerity", "Protean"],
+      advDots: 0,
+      advLabel: "+1 Blood Potency",
+      flawDots: 4,
+      havenFlawDots: 0,
+      flawLabel: "Dark Secret 2 (Diablerist) or Shunned 2, plus Prey Exclusion 2 (Mortals)",
+      bpBonus: 1,
+    },
+    "Cleaver": {
+      specs: [
+        { skill: "persuasion", match: ["gaslighting", "gaslight"] },
+        { skill: "subterfuge", match: ["coverup", "coverups", "cover-up", "cover-ups", "cover up", "cover ups"] },
+      ],
+      specLabel: "Persuasion (Gaslighting) or Subterfuge (Coverups)",
+      discs: ["Animalism", "Dominate"],
+      advDots: 2,
+      advLabel: "Herd 2",
+      flawDots: 1,
+      havenFlawDots: 0,
+      flawLabel: "Dark Secret 1 (Cleaver)",
+      bpBonus: 0,
+    },
+    "Consensualist": {
+      specs: [
+        { skill: "medicine", match: ["phlebotomy"] },
+        { skill: "persuasion", match: ["victim", "victims"] },
+      ],
+      specLabel: "Medicine (Phlebotomy) or Persuasion (Victims)",
+      discs: ["Auspex", "Fortitude"],
+      advDots: 0,
+      advLabel: "None (+1 Humanity)",
+      flawDots: 2,
+      havenFlawDots: 0,
+      flawLabel: "Dark Secret 1 (Masquerade Breacher) + Prey Exclusion 1 (Non-consenting)",
+      bpBonus: 0,
+    },
+    "Extortionist": {
+      specs: [
+        { skill: "intimidation", match: ["coercion", "coerce"] },
+        { skill: "larceny", match: ["security"] },
+      ],
+      specLabel: "Intimidation (Coercion) or Larceny (Security)",
+      discs: ["Dominate", "Potence"],
+      advDots: 3,
+      advLabel: "3 dots split between Contacts and Resources",
+      flawDots: 2,
+      havenFlawDots: 0,
+      flawLabel: "Enemy 2",
+      bpBonus: 0,
+    },
+    "Farmer": {
+      specs: [
+        { skill: "animal_ken", match: null },
+        { skill: "survival", match: ["hunting", "hunt"] },
+      ],
+      specLabel: "Animal Ken (Specific Animal) or Survival (Hunting)",
+      discs: ["Animalism", "Protean"],
+      advDots: 0,
+      advLabel: "None (+1 Humanity)",
+      flawDots: 2,
+      havenFlawDots: 0,
+      flawLabel: "Feeding Flaw: Vegan / Farmer 2",
+      bpBonus: 0,
+    },
+    "Graverobber": {
+      specs: [
+        { skill: "occult", match: ["grave ritual", "grave rituals", "graves", "grave"] },
+        { skill: "medicine", match: ["cadaver", "cadavers", "corpse", "corpses"] },
+      ],
+      specLabel: "Occult (Grave Rituals) or Medicine (Cadavers)",
+      discs: ["Fortitude", "Oblivion"],
+      advDots: 4,
+      advLabel: "Iron Gullet 3 + Haven 1",
+      flawDots: 2,
+      havenFlawDots: 0,
+      flawLabel: "Obvious Predator 2",
+      bpBonus: 0,
+    },
+    "Grim Reaper": {
+      specs: [
+        { skill: "awareness", match: ["death"] },
+        { skill: "larceny", match: ["forgery", "forging"] },
+      ],
+      specLabel: "Awareness (Death) or Larceny (Forgery)",
+      discs: ["Auspex", "Oblivion"],
+      advDots: 1,
+      advLabel: "Allies 1 or Influence 1 (Medical)",
+      flawDots: 1,
+      havenFlawDots: 0,
+      flawLabel: "Prey Exclusion 1 (Healthy Mortals)",
+      bpBonus: 0,
+    },
+    "Montero": {
+      specs: [
+        { skill: "leadership", match: ["hunting pack", "pack"] },
+        { skill: "stealth", match: ["stakeout", "stakeouts", "stake-out", "stake out"] },
+      ],
+      specLabel: "Leadership (Hunting Pack) or Stealth (Stakeout)",
+      discs: ["Dominate", "Obfuscate"],
+      advDots: 2,
+      advLabel: "Retainers 2",
+      flawDots: 0,
+      havenFlawDots: 0,
+      flawLabel: "None (-1 Humanity)",
+      bpBonus: 0,
+    },
+    "Osiris": {
+      specs: [
+        { skill: "occult", match: null },
+        { skill: "performance", match: null },
+      ],
+      specLabel: "Occult (Specific Tradition) or Performance (Specific Field)",
+      discs: ["Presence", "Blood Sorcery"],
+      advDots: 3,
+      advLabel: "3 dots split between Fame and Herd",
+      flawDots: 2,
+      havenFlawDots: 0,
+      flawLabel: "2 dots split between Enemies and Mythic Flaws",
+      bpBonus: 0,
+    },
+    "Pursuer": {
+      specs: [
+        { skill: "investigation", match: ["profiling", "profile"] },
+        { skill: "stealth", match: ["shadowing", "shadow"] },
+      ],
+      specLabel: "Investigation (Profiling) or Stealth (Shadowing)",
+      discs: ["Animalism", "Auspex"],
+      advDots: 2,
+      advLabel: "Bloodhound 1 + Contacts 1",
+      flawDots: 0,
+      havenFlawDots: 0,
+      flawLabel: "None (-1 Humanity)",
+      bpBonus: 0,
+    },
+    "Roadside Killer": {
+      specs: [
+        { skill: "survival", match: ["the road", "road"] },
+        { skill: "investigation", match: ["vampire cant", "cant"] },
+      ],
+      specLabel: "Survival (The Road) or Investigation (Vampire Cant)",
+      discs: ["Fortitude", "Protean"],
+      advDots: 2,
+      advLabel: "Migrating Herd 2",
+      flawDots: 1,
+      havenFlawDots: 0,
+      flawLabel: "Prey Exclusion 1 (Locals)",
+      bpBonus: 0,
+    },
+    "Sandman": {
+      specs: [
+        { skill: "medicine", match: ["anesthetic", "anesthetics", "anaesthetic", "anaesthetics"] },
+        { skill: "stealth", match: ["break-in", "break-ins", "break in", "break ins", "breakin", "breaking in"] },
+      ],
+      specLabel: "Medicine (Anesthetics) or Stealth (Break-in)",
+      discs: ["Auspex", "Obfuscate"],
+      advDots: 1,
+      advLabel: "Resources 1",
+      flawDots: 0,
+      havenFlawDots: 0,
+      flawLabel: "None",
+      bpBonus: 0,
+    },
+    "Scene Queen": {
+      specs: [
+        { skill: "etiquette", match: null },
+        { skill: "leadership", match: null },
+        { skill: "streetwise", match: null },
+      ],
+      specLabel: "Etiquette, Leadership, or Streetwise (Specific Scene)",
+      discs: ["Dominate", "Potence"],
+      advDots: 2,
+      advLabel: "Fame 1 + Contacts 1",
+      flawDots: 1,
+      havenFlawDots: 0,
+      flawLabel: "Disliked 1 or Prey Exclusion 1",
+      bpBonus: 0,
+    },
+    "Siren": {
+      specs: [
+        { skill: "persuasion", match: ["seduction", "seduce"] },
+        { skill: "subterfuge", match: ["seduction", "seduce"] },
+      ],
+      specLabel: "Persuasion (Seduction) or Subterfuge (Seduction)",
+      discs: ["Fortitude", "Presence"],
+      advDots: 2,
+      advLabel: "Looks: Beautiful 2",
+      flawDots: 1,
+      havenFlawDots: 0,
+      flawLabel: "Enemy 1",
+      bpBonus: 0,
+    },
+    "Trapdoor": {
+      specs: [
+        { skill: "persuasion", match: ["marketing"] },
+        { skill: "stealth", match: ["ambush", "ambushes", "trap", "traps"] },
+      ],
+      specLabel: "Persuasion (Marketing), Stealth (Ambushes), or Stealth (Traps)",
+      discs: ["Obfuscate", "Protean"],
+      advDots: 2,
+      advLabel: "Haven 1 + 1 dot in Haven, Retainers, or Herd",
+      flawDots: 0,
+      havenFlawDots: 1,
+      flawLabel: "Haven Flaw: Creepy 1 or Haunted 1",
+      bpBonus: 0,
+    },
+  };
+
+  function getActivePTInfo() {
+    const ageKey = canonAge(STATE.fields.age);
+    const clanKey = canonClan(STATE.fields.clan);
+    if (ageKey === "Mortal" || clanKey === "Mortal" || clanKey === "Ghoul") return null;
+    const pKey = canonPredator(STATE.fields.predator);
+    if (!pKey || !CC_PREDATOR_TYPES[pKey]) return null;
+    return Object.assign({ name: pKey }, CC_PREDATOR_TYPES[pKey]);
+  }
+
+  function getEligiblePTDiscs(pt, clanKey) {
+    if (!pt) return [];
+    const inClan = CC_CLAN_DISCIPLINES[clanKey] || [];
+    return pt.discs.filter((d) => {
+      if (d === "Blood Sorcery" || d === "Oblivion") {
+        if (clanKey === "Caitiff" || clanKey === "Thin-Blooded") return false;
+        if (clanKey && inClan.length && !inClan.includes(d)) return false;
+      }
+      return true;
+    });
+  }
+
+  function specMatchesRule(token, matchList) {
+    const t = String(token || "").trim().toLowerCase();
+    if (!t) return false;
+    if (matchList === null) return true; // Open-ended "(Specific ...)" rule
+    return matchList.some((kw) => t === kw || t.includes(kw));
+  }
+
+  function isBgFlawName(raw) {
+    const lo = String(raw || "").trim().toLowerCase();
+    if (!lo) return false;
+    return (
+      lo === "enemies" || lo === "enemy" || lo.startsWith("enemies ") || lo.startsWith("enemies(") || lo.startsWith("enemy ") ||
+      lo === "adversary" || lo.startsWith("adversary ") || lo.startsWith("adversary(") ||
+      lo === "infamy" || lo.startsWith("infamy ") || lo.startsWith("infamy(")
+    );
+  }
+
+  function ccChip(text, tone) {
+    return el("span", { class: "cc-chip" + (tone ? " " + tone : ""), text });
+  }
+
+  function ccAlert(text, tone) {
+    return el("div", { class: "cc-alert " + (tone || "warn"), text });
+  }
+
+  function ccCompareArray(curSorted, tgtSorted, xpMult) {
+    let missing = 0;
+    let xpOver = 0;
+    for (let i = 0; i < tgtSorted.length; i++) {
+      const c = curSorted[i] || 0;
+      const t = tgtSorted[i] || 0;
+      if (c < t) {
+        missing += (t - c);
+      } else if (c > t) {
+        for (let lv = t + 1; lv <= c; lv++) xpOver += lv * xpMult;
+      }
+    }
+    return { missing, xpOver };
+  }
+
+  function applyCCGuideVisibility() {
+    document.body.classList.toggle("cc-guide-off", !ccGuideOn);
+    const btn = document.getElementById("btn-cc-guide");
+    const lbl = document.getElementById("lbl-cc-guide");
+    if (btn) {
+      btn.classList.toggle("active", ccGuideOn);
+      btn.setAttribute("aria-pressed", ccGuideOn ? "true" : "false");
+    }
+    if (lbl) lbl.textContent = ccGuideOn ? "Character Creation Helper: ON" : "Character Creation Helper: OFF";
+  }
+
+  function renderCCIdentity() {
+    const host = document.getElementById("cc-identity");
+    if (!host) return;
+    host.innerHTML = "";
+
+    const ageKey = canonAge(STATE.fields.age);
+    const clanKey = canonClan(STATE.fields.clan);
+    const pt = getActivePTInfo();
+    const sectRaw = String(STATE.fields.tenet_4_sect || "").toLowerCase();
+
+    const chips = [];
+    const rules = [];
+    const alerts = [];
+
+    if (ageKey === "Fledgling") {
+      chips.push(ccChip("Fledgling (<15 yrs)", "info"));
+      chips.push(ccChip("Gen 12th-13th" + (clanKey === "Thin-Blooded" ? " (TB: 14th-16th)" : ""), ""));
+      chips.push(ccChip("0 XP | 7 Adv | 2 Flaws | Base Hum 7", "ok"));
+    } else if (ageKey === "Neonate") {
+      chips.push(ccChip("Neonate (1940-10 yrs ago)", "info"));
+      chips.push(ccChip("Gen 12th-13th" + (clanKey === "Thin-Blooded" ? " (TB: 14th-16th)" : ""), ""));
+      chips.push(ccChip("15 XP | 7 Adv | 2 Flaws | Base Hum 7", "ok"));
+      rules.push("Spend the 15 Neonate XP on top of your completed base sheet and log every spend in Notes.");
+    } else if (ageKey === "Ancillae") {
+      chips.push(ccChip("Ancillae (1780-1940, max 300 yrs)", "info"));
+      chips.push(ccChip("Gen 10th-13th" + (clanKey === "Thin-Blooded" ? " (TB: 14th-16th)" : ""), ""));
+      chips.push(ccChip("35 XP | 9 Adv | 4 Flaws (>=1 Archaic) | Base Hum 6", "ok"));
+      rules.push("Requires 8+ active weeks earning XP on the server and an extensively detailed backstory (subject to ST review).");
+    } else if (ageKey === "Mortal") {
+      chips.push(ccChip(clanKey === "Ghoul" ? "Ghoul PC" : "Mortal / Human PC", "info"));
+      chips.push(ccChip("12 Adv (7 + 5 bonus) | 2 Flaws | Base Hum 8", "ok"));
+      rules.push("No Predator Type or starting Disciplines. Mortals cannot be Embraced for at least 1 OOC month (the 5 bonus Advantage dots are repaid with XP if later Embraced).");
+      if (clanKey === "Ghoul") {
+        rules.push("Ghoul PCs require an active player Domitor (the Domitor pays 6 XP for a 2-dot Retainer).");
+      }
+    } else {
+      chips.push(ccChip("Pick Age to see your starting package", "warn"));
+      rules.push("Fledgling: 0 XP, 7 Adv, 2 Flaws, BP 1, Hum 7 | Neonate: 15 XP, 7 Adv, 2 Flaws, BP 1, Hum 7 | Ancillae: 35 XP, 9 Adv, 4 Flaws (>=1 Archaic), BP 2, Hum 6 (requires 8+ weeks) | Mortal: 12 Adv (7+5), 2 Flaws, Hum 8.");
+    }
+
+    if (pt) {
+      const eligDiscs = getEligiblePTDiscs(pt, clanKey);
+      const discText = eligDiscs.length ? "+1 " + eligDiscs.join(" or ") : "No eligible Discipline (In-Clan gate)";
+      rules.push(
+        pt.name + " Predator Type: " + pt.specLabel + " | " + discText +
+        " | Advantages: " + pt.advLabel + " | Flaws: " + pt.flawLabel + "."
+      );
+    }
+
+    // Clan-specific MBN rules & live conflict checks
+    if (clanKey === "Banu Haqim" || clanKey === "Lasombra") {
+      rules.push(clanKey + " are Camarilla only in Montreal by Night.");
+      if (sectRaw && !sectRaw.includes("camarilla")) {
+        alerts.push(ccAlert(clanKey + " are Camarilla only at Character Creation (update Sect Tenet to Camarilla).", "err"));
+      }
+    } else if (clanKey === "Tzimisce" || clanKey === "Ministry") {
+      rules.push(clanKey + " are Anarchs only in Montreal by Night (including Koldun Tzimisce [no Fledglings] and Sorcerer Ministry [Ancillae only]).");
+      if (sectRaw && !sectRaw.includes("anarch")) {
+        alerts.push(ccAlert(clanKey + " are Anarchs only at Character Creation (update Sect Tenet to Anarchs).", "err"));
+      }
+    } else if (clanKey === "Hecata") {
+      rules.push("Hecata may join any sect, but always keep the Hecata Sect Tenet. No Hecata Thin-Bloods.");
+      if (sectRaw && !sectRaw.includes("hecata")) {
+        alerts.push(ccAlert("Hecata always keep the Hecata Sect Tenet ('The family is above everything').", "warn"));
+      }
+    } else if (clanKey === "Ventrue") {
+      rules.push("Ventrue cannot take the Bagger, Cleaver, or Farmer Predator Types.");
+      if (pt && (pt.name === "Bagger" || pt.name === "Cleaver" || pt.name === "Farmer")) {
+        alerts.push(ccAlert("Ventrue cannot choose the " + pt.name + " Predator Type.", "err"));
+      }
+    } else if (clanKey === "Caitiff") {
+      rules.push("Caitiff Fledglings and Neonates cannot start with Blood Sorcery or Oblivion at CC (and cannot gain them from Predator Types).");
+    } else if (clanKey === "Thin-Blooded") {
+      rules.push("Thin-Bloods are 14th-16th Generation (BP 0) and balance 1-3 Thin-Blood Merits 1-for-1 with 1-3 Thin-Blood Flaws (0 Advantage/Flaw budget cost).");
+    } else if (clanKey === "Nosferatu") {
+      rules.push("Nosferatu receive Repulsive (2) as part of their Clan Bane (it does not count toward your 2 mandatory CC Flaw dots).");
+    }
+
+    // Generation vs Age/Clan live check
+    const genMatch = String(STATE.fields.generation || "").match(/\d+/);
+    const genNum = genMatch ? parseInt(genMatch[0], 10) : null;
+    if (genNum) {
+      if (clanKey === "Thin-Blooded" && genNum < 14) {
+        alerts.push(ccAlert("Thin-Bloods must be 14th-16th Generation (currently " + STATE.fields.generation + ").", "err"));
+      } else if (clanKey && clanKey !== "Thin-Blooded" && clanKey !== "Mortal" && clanKey !== "Ghoul" && genNum >= 14) {
+        alerts.push(ccAlert(STATE.fields.generation + " Generation is for Thin-Bloods; full Kindred are 10th-13th Generation.", "err"));
+      } else if ((ageKey === "Fledgling" || ageKey === "Neonate") && clanKey !== "Thin-Blooded" && (genNum < 12 || genNum > 13)) {
+        alerts.push(ccAlert(ageKey + " Kindred start at 12th or 13th Generation (10th-11th is Ancillae only).", "err"));
+      } else if (ageKey === "Ancillae" && clanKey !== "Thin-Blooded" && (genNum < 10 || genNum > 13)) {
+        alerts.push(ccAlert("Ancillae Kindred start between 10th and 13th Generation.", "err"));
+      }
+    }
+
+    if (sectRaw.includes("independent") && (ageKey === "Fledgling" || ageKey === "Neonate")) {
+      alerts.push(ccAlert("Independent characters are strongly discouraged for Fledglings and Neonates in Montreal by Night.", "warn"));
+    }
+
+    host.appendChild(el("div", { class: "cc-head" }, [
+      el("span", { class: "cc-title", text: "Character Creation: Identity & Starting Package" }),
+      el("div", { class: "cc-chips" }, chips),
+    ]));
+    if (rules.length) {
+      host.appendChild(el("ul", { class: "cc-rules-list" }, rules.map((r) => el("li", { text: r }))));
+    }
+    if (alerts.length) {
+      host.appendChild(el("div", { class: "cc-alerts" }, alerts));
+    }
+  }
+
+  function renderCCAttributes() {
+    const host = document.getElementById("cc-attributes");
+    if (!host) return;
+    host.innerHTML = "";
+
+    const vals = [];
+    for (const cat of Object.keys(DATA.config.attributes)) {
+      for (const a of DATA.config.attributes[cat]) {
+        vals.push(STATE.dots["attr_" + a.toLowerCase()] || 1);
+      }
+    }
+    const sorted = vals.slice().sort((a, b) => b - a);
+    const total = sorted.reduce((s, v) => s + v, 0);
+    const cnt = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+    for (const v of sorted) cnt[v] = (cnt[v] || 0) + 1;
+
+    const target = [4, 3, 3, 3, 2, 2, 2, 2, 1];
+    const cmp = ccCompareArray(sorted, target, 5);
+
+    const chips = [
+      ccChip("4-dot: " + cnt[4] + "/1", cnt[4] === 1 ? "ok" : (cnt[4] > 1 ? "info" : "")),
+      ccChip("3-dot: " + cnt[3] + "/3", cnt[3] === 3 ? "ok" : ""),
+      ccChip("2-dot: " + cnt[2] + "/4", cnt[2] === 4 ? "ok" : ""),
+      ccChip("1-dot: " + cnt[1] + "/1", cnt[1] === 1 ? "ok" : ""),
+      ccChip("Total: " + total + "/22", total === 22 && cmp.xpOver === 0 ? "ok" : (cmp.xpOver > 0 ? "info" : "warn")),
+    ];
+    if (cmp.missing === 0 && cmp.xpOver === 0) {
+      chips.push(ccChip("Base spread complete", "ok"));
+    } else if (cmp.xpOver > 0 && cmp.missing === 0) {
+      chips.push(ccChip("Above base: +" + cmp.xpOver + " XP", "info"));
+    } else if (cmp.missing > 0 && cmp.xpOver === 0) {
+      chips.push(ccChip(cmp.missing + " free dots left", "warn"));
+    } else {
+      chips.push(ccChip(cmp.missing + " free left | +" + cmp.xpOver + " XP", "warn"));
+    }
+
+    host.appendChild(el("div", { class: "cc-head" }, [
+      el("span", { class: "cc-title", text: "Character Creation: Attributes" }),
+      el("div", { class: "cc-chips" }, chips),
+    ]));
+    host.appendChild(el("div", {
+      class: "cc-note",
+      html: "<strong>Rule:</strong> Take <strong>one 4</strong>, <strong>three 3s</strong>, <strong>four 2s</strong>, and <strong>one 1</strong> (22 dots total). Raising an Attribute further with XP costs <strong>New Level x 5 XP</strong> (e.g., 1 to 2 = 10 XP).",
+    }));
+  }
+
+  function renderCCSkills() {
+    const host = document.getElementById("cc-skills");
+    if (!host) return;
+    host.innerHTML = "";
+
+    const vals = [];
+    const skillInfo = [];
+    const skillByKey = {};
+    for (const cat of Object.keys(DATA.config.skills)) {
+      for (const skill of DATA.config.skills[cat]) {
+        const key = skill.toLowerCase().replace(/\s+/g, "_");
+        const slug = "skill_" + key;
+        const rating = STATE.dots[slug] || 0;
+        const specRaw = String(STATE.fields[slug + "_spec"] || "").trim();
+        const tokens = specRaw ? specRaw.split(/[,;]+/).map((s) => s.trim()).filter(Boolean) : [];
+        const info = { name: skill, key, rating, specRaw, tokens };
+        vals.push(rating);
+        skillInfo.push(info);
+        skillByKey[key] = info;
+      }
+    }
+    const sorted = vals.slice().sort((a, b) => b - a);
+    const totalDots = sorted.reduce((s, v) => s + v, 0);
+    const takenCount = sorted.filter((v) => v > 0).length;
+    const cnt = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+    for (const v of sorted) if (v > 0) cnt[v] = (cnt[v] || 0) + 1;
+
+    // Resolve active preset (selected or best auto match)
+    let activePreset = CC_SKILL_PRESETS[ccSkillPreset] || null;
+    if (!activePreset) {
+      const order = ["balanced", "joat", "specialist"];
+      let best = null;
+      let bestScore = Infinity;
+      for (const pid of order) {
+        const p = CC_SKILL_PRESETS[pid];
+        const c = ccCompareArray(sorted, p.arr, 3);
+        const score = c.xpOver * 10 + c.missing;
+        if (score < bestScore) {
+          bestScore = score;
+          best = p;
+        }
+      }
+      activePreset = best;
+    }
+
+    const cmp = ccCompareArray(sorted, activePreset.arr, 3);
+
+    // Preset selector buttons
+    const presetBar = el("div", { class: "cc-presets" });
+    const presetChoices = [
+      ["auto", "Auto"],
+      ["joat", "Jack of All Trades"],
+      ["balanced", "Balanced"],
+      ["specialist", "Specialist"],
+    ];
+    for (const [pid, plbl] of presetChoices) {
+      const b = el("button", {
+        type: "button",
+        class: "cc-preset-btn" + (ccSkillPreset === pid ? " active" : ""),
+        text: plbl,
+      });
+      b.addEventListener("click", () => {
+        ccSkillPreset = pid;
+        try { localStorage.setItem(CC_SKILL_PRESET_KEY, pid); } catch (_e) {}
+        renderCCSkills();
+      });
+      presetBar.appendChild(b);
+    }
+
+    // Skill distribution status chips
+    const skillChips = [];
+    if (totalDots === 0 && ccSkillPreset === "auto") {
+      skillChips.push(ccChip("Pick 1 preset: Jack of All Trades (1/8/10) | Balanced (3/5/7) | Specialist (1/3/3/3)", "warn"));
+    } else {
+      skillChips.push(ccChip("Preset: " + activePreset.name + " (" + activePreset.short + ")", "info"));
+      const curStr = [
+        cnt[5] ? cnt[5] + "x5" : "",
+        cnt[4] ? cnt[4] + "x4" : "",
+        cnt[3] ? cnt[3] + "x3" : "",
+        cnt[2] ? cnt[2] + "x2" : "",
+        cnt[1] ? cnt[1] + "x1" : "",
+      ].filter(Boolean).join(", ") || "none";
+      skillChips.push(ccChip("Current: " + curStr + " (" + takenCount + " skills, " + totalDots + "/" + activePreset.dots + " dots)", ""));
+      if (cmp.missing === 0 && cmp.xpOver === 0) {
+        skillChips.push(ccChip("Exact preset match", "ok"));
+      } else if (cmp.missing > 0 && cmp.xpOver === 0) {
+        skillChips.push(ccChip(cmp.missing + " free dots left", "warn"));
+      } else if (cmp.missing === 0 && cmp.xpOver > 0) {
+        skillChips.push(ccChip("Above preset: +" + cmp.xpOver + " XP", "info"));
+      } else {
+        skillChips.push(ccChip(cmp.missing + " free left | +" + cmp.xpOver + " XP", "warn"));
+      }
+    }
+
+    // Exact V5 Specialty Accounting (no double counting)
+    // 1. Check Predator Type exact specialty first (preferring non-automatic skills if multiple match)
+    const AUTO_SPEC_SKILLS = ["academics", "craft", "performance", "science"];
+    const reservedCount = {};
+    const pt = getActivePTInfo();
+    let ptSpecMet = false;
+
+    if (pt) {
+      // Pass 1: try matching rules on skills NOT in AUTO_SPEC_SKILLS (or where skill has 2+ tokens)
+      const tryMatchPT = (allowAutoSingle) => {
+        for (const rule of pt.specs) {
+          const sk = skillByKey[rule.skill];
+          if (!sk || sk.rating < 1 || !sk.tokens.length) continue;
+          const isAuto = AUTO_SPEC_SKILLS.includes(sk.key);
+          if (!allowAutoSingle && isAuto && sk.tokens.length < 2) continue;
+          for (const tok of sk.tokens) {
+            if (specMatchesRule(tok, rule.match)) {
+              reservedCount[sk.key] = (reservedCount[sk.key] || 0) + 1;
+              return true;
+            }
+          }
+        }
+        return false;
+      };
+      ptSpecMet = tryMatchPT(false) || tryMatchPT(true);
+    }
+
+    // 2. Check automatic free specialties on Academics, Craft, Performance, Science (when 1+ dot)
+    const missingAutoSpecs = [];
+    for (const key of AUTO_SPEC_SKILLS) {
+      const sk = skillByKey[key];
+      if (!sk || sk.rating < 1) continue;
+      const avail = sk.tokens.length - (reservedCount[key] || 0);
+      if (avail >= 1) {
+        reservedCount[key] = (reservedCount[key] || 0) + 1;
+      } else {
+        missingAutoSpecs.push(sk.name);
+      }
+    }
+
+    // 3. Remaining specialties on rated skills count against the 1 free specialty of your choice
+    const zeroDotSpecs = [];
+    let choiceSpecsUsed = 0;
+    for (const sk of skillInfo) {
+      if (sk.rating === 0 && sk.tokens.length > 0) {
+        zeroDotSpecs.push(sk.name);
+      } else if (sk.rating >= 1) {
+        choiceSpecsUsed += Math.max(0, sk.tokens.length - (reservedCount[sk.key] || 0));
+      }
+    }
+
+    if (choiceSpecsUsed === 0) {
+      skillChips.push(ccChip("Free specialty of choice: 0/1 left", "warn"));
+    } else if (choiceSpecsUsed === 1) {
+      skillChips.push(ccChip("Free specialty of choice: 1/1", "ok"));
+    } else {
+      skillChips.push(ccChip("Extra specialties: +" + (choiceSpecsUsed - 1) + " (" + ((choiceSpecsUsed - 1) * 3) + " XP unless from Loresheet)", "info"));
+    }
+
+    if (pt) {
+      skillChips.push(ccChip(pt.name + " specialty: " + (ptSpecMet ? "Set" : "Missing"), ptSpecMet ? "ok" : "warn"));
+    }
+
+    host.appendChild(el("div", { class: "cc-head" }, [
+      el("span", { class: "cc-title", text: "Character Creation: Skills & Specialties" }),
+      presetBar,
+    ]));
+    host.appendChild(el("div", { class: "cc-chips" }, skillChips));
+    host.appendChild(el("ul", { class: "cc-rules-list" }, [
+      el("li", { html: "<strong>Presets:</strong> <strong>Jack of All Trades</strong> (1x3, 8x2, 10x1 = 29 dots) | <strong>Balanced</strong> (3x3, 5x2, 7x1 = 26 dots) | <strong>Specialist</strong> (1x4, 3x3, 3x2, 3x1 = 22 dots; advised for experienced players)." }),
+      el("li", { html: "<strong>Specialties:</strong> Pick <strong>1 free specialty</strong> in any rated Skill, plus a free specialty in <strong>Academics, Craft, Performance, and Science</strong> whenever you have 1+ dot in them, plus your <strong>Predator Type specialty</strong>." }),
+    ]));
+
+    const alerts = [];
+    if (zeroDotSpecs.length) {
+      alerts.push(ccAlert("Specialty typed on a 0-dot Skill (you need at least 1 dot in a Skill to take a specialty): " + zeroDotSpecs.join(", ") + ".", "err"));
+    }
+    if (pt && !ptSpecMet) {
+      alerts.push(ccAlert("Missing " + pt.name + " specialty: add " + pt.specLabel + " (on a Skill with 1+ dot).", "warn"));
+    }
+    if (missingAutoSpecs.length) {
+      alerts.push(ccAlert("Reminder: You have dots in " + missingAutoSpecs.join(", ") + " - you get a free specialty for each.", "warn"));
+    }
+    if (alerts.length) {
+      host.appendChild(el("div", { class: "cc-alerts" }, alerts));
+    }
+  }
+
+  function renderCCTenets() {
+    const host = document.getElementById("cc-tenets");
+    if (!host) return;
+    host.innerHTML = "";
+
+    let tsCount = 0;
+    for (let i = 1; i <= 6; i++) {
+      if (String(STATE.fields["touchstone_" + i] || "").trim()) tsCount++;
+    }
+    const hasSect = Boolean(String(STATE.fields.tenet_4_sect || "").trim());
+    const hum = (STATE.boxes.humanity || []).filter(Boolean).length;
+    const hasH8 = Boolean(String(STATE.fields.tenet_5_humanity8 || "").trim());
+    const hasH9 = Boolean(String(STATE.fields.tenet_6_humanity9 || "").trim());
+
+    const chips = [
+      ccChip("Touchstones: " + tsCount + "/1-3", tsCount >= 1 && tsCount <= 3 ? "ok" : (tsCount === 0 ? "warn" : "err")),
+      ccChip(hasSect ? "Sect Tenet: Set" : "Sect Tenet: Pick 1", hasSect ? "ok" : "warn"),
+    ];
+    if (hum >= 8) chips.push(ccChip(hasH8 ? "Humanity 8 Tenet: Set" : "Humanity 8 Tenet: Missing", hasH8 ? "ok" : "warn"));
+    if (hum >= 9) chips.push(ccChip(hasH9 ? "Humanity 9 Tenet: Set" : "Humanity 9 Tenet: Missing", hasH9 ? "ok" : "warn"));
+
+    host.appendChild(el("div", { class: "cc-head" }, [
+      el("span", { class: "cc-title", text: "Character Creation: Tenets & Touchstones" }),
+      el("div", { class: "cc-chips" }, chips),
+    ]));
+    host.appendChild(el("div", {
+      class: "cc-note",
+      html: "<strong>Touchstones &amp; Convictions:</strong> Pick <strong>1 to 3</strong>. At least <strong>1 must be a mortal human</strong>; at most <strong>1 may be an item</strong> (must always be carried; weapons are strongly discouraged). Cultists need at least 1 cult-related Conviction.",
+    }));
+  }
+
+  function renderCCTrackers() {
+    const host = document.getElementById("cc-trackers");
+    if (!host) return;
+    host.innerHTML = "";
+
+    const ageKey = canonAge(STATE.fields.age);
+    const clanKey = canonClan(STATE.fields.clan);
+    const pt = getActivePTInfo();
+    const bp = STATE.dots.blood_potency || 0;
+    const wp = (STATE.boxes.willpower || []).filter(Boolean).length;
+
+    let expBp = null;
+    if (clanKey === "Thin-Blooded") expBp = 0;
+    else if (ageKey === "Ancillae") expBp = 2 + (pt ? pt.bpBonus : 0);
+    else if (ageKey === "Fledgling" || ageKey === "Neonate") expBp = 1 + (pt ? pt.bpBonus : 0);
+
+    const chips = [];
+    if (expBp !== null) {
+      const bpLbl = pt && pt.bpBonus
+        ? "Expected BP " + expBp + " (includes +1 " + pt.name + ")"
+        : "Expected BP " + expBp;
+      chips.push(ccChip(bp === expBp ? "BP " + bp + " (matches)" : bpLbl, bp === expBp ? "ok" : "warn"));
+    }
+    if (wp <= 3) {
+      chips.push(ccChip("Willpower " + wp + " (fragile)", "warn"));
+    }
+
+    host.appendChild(el("div", { class: "cc-head" }, [
+      el("span", { class: "cc-title", text: "Character Creation: Stats & Hunting" }),
+      chips.length ? el("div", { class: "cc-chips" }, chips) : null,
+    ]));
+    host.appendChild(el("ul", { class: "cc-rules-list" }, [
+      el("li", { html: "<strong>Willpower</strong> is equal to <strong>Composure + Resolve</strong>." }),
+      el("li", { html: "<strong>Health</strong> is <strong>Stamina + 3</strong> (+ Fortitude if Resilience is picked)." }),
+      el("li", { html: "<strong>Hunting Pool:</strong> Aim for at least <strong>7-8 dice</strong> in your preferred hunting style (roughly double typical Montreal DCs)." }),
+    ]));
+  }
+
+  function renderCCPage2() {
+    const host = document.getElementById("cc-page2");
+    if (!host) return;
+    host.innerHTML = "";
+
+    const ageKey = canonAge(STATE.fields.age);
+    const clanKey = canonClan(STATE.fields.clan);
+    const pt = getActivePTInfo();
+
+    const baseAdv = ageKey === "Mortal" ? 12 : (ageKey === "Ancillae" ? 9 : 7);
+    const ptAdv = pt ? pt.advDots : 0;
+    const totalAdvBudget = baseAdv + ptAdv;
+
+    const baseFlaw = ageKey === "Ancillae" ? 4 : 2;
+    const ptFlaw = pt ? pt.flawDots : 0;
+    const totalFlawReq = baseFlaw + ptFlaw;
+    const ptHavenFlawReq = pt ? pt.havenFlawDots : 0;
+
+    let meritDots = 0;
+    let flawDots = 0;
+    let tbMeritCount = 0;
+    let tbFlawCount = 0;
+    let hasArchaicFlaw = false;
+
+    for (let i = 1; i <= 7; i++) {
+      const mVal = String(STATE.fields["merit_" + i] || "").trim();
+      const mLo = mVal.toLowerCase();
+      if (mLo.startsWith("thin-blood,")) {
+        tbMeritCount++;
+      } else {
+        meritDots += STATE.dots["merit_" + i + "_dot"] || 0;
+      }
+
+      const fVal = String(STATE.fields["flaw_" + i] || "").trim();
+      const fLo = fVal.toLowerCase();
+      if (fLo.startsWith("thin-blood,")) {
+        tbFlawCount++;
+      } else {
+        flawDots += STATE.dots["flaw_" + i + "_dot"] || 0;
+      }
+      if (fLo.startsWith("archaic,") || fLo === "archaic" || fLo === "living in the past") {
+        hasArchaicFlaw = true;
+      }
+    }
+
+    let bgAdvDots = 0;
+    let bgFlawDots = 0;
+    let statusHigh = false;
+    let inf3Count = 0;
+    for (let b = 1; b <= 10; b++) {
+      const bName = String(STATE.fields["background_" + b] || "").trim();
+      const bLo = bName.toLowerCase();
+      const d = STATE.dots["background_" + b + "_dot"] || 0;
+      if (isBgFlawName(bName)) {
+        bgFlawDots += d;
+      } else {
+        bgAdvDots += d;
+        if (isAllyBg(bName)) {
+          bgAdvDots += Math.max(0, (STATE.dots["background_" + b + "_rel_dot"] || 1) - 1);
+        }
+      }
+      if ((bLo === "status" || bLo.startsWith("status ")) && d > 1) statusHigh = true;
+      if ((bLo === "influence" || bLo.startsWith("influence ")) && d >= 3) inf3Count++;
+    }
+    const totalFlawDots = flawDots + bgFlawDots;
+
+    let havenPosDots = 0;
+    let havenFlawDots = 0;
+    for (let h = 1; h <= 2; h++) {
+      havenPosDots += STATE.dots["haven_" + h + "_rating_dot"] || 0;
+      for (let i = 1; i <= 4; i++) havenPosDots += STATE.dots["haven_" + h + "_merit_" + i + "_dot"] || 0;
+      for (let j = 1; j <= 3; j++) havenFlawDots += STATE.dots["haven_" + h + "_flaw_" + j + "_dot"] || 0;
+    }
+
+    let lsDots = 0;
+    let genLsCount = 0;
+    let tier3LsCount = 0;
+    let highTierLs = false;
+    const forbiddenCcLs = [];
+    for (let b = 1; b <= 4; b++) {
+      const name = String(STATE.fields["loresheet_" + b + "_name"] || "").trim();
+      let anyDots = false;
+      let hasTier3 = false;
+      for (let r = 1; r <= 5; r++) {
+        const d = STATE.dots["loresheet_" + b + "_entry_" + r + "_dot"] || 0;
+        if (d > 0) {
+          anyDots = true;
+          lsDots += d;
+          if (r === 3) hasTier3 = true;
+          if (r >= 4) highTierLs = true;
+        }
+      }
+      if (b <= 3 && (name || anyDots)) genLsCount++;
+      if (hasTier3) tier3LsCount++;
+      const nLo = name.toLowerCase();
+      if (nLo === "occult artifacts" || nLo === "relics of the veil") {
+        forbiddenCcLs.push(name);
+      }
+    }
+
+    const totalAdv = meritDots + bgAdvDots + havenPosDots + lsDots;
+    const advTone = totalAdv === totalAdvBudget ? "ok" : (totalAdv < totalAdvBudget ? "warn" : "info");
+    const flawTone = totalFlawDots >= totalFlawReq ? "ok" : "warn";
+
+    const advLabel = ptAdv > 0
+      ? "Advantages: " + totalAdv + "/" + totalAdvBudget + " (" + baseAdv + " base + " + ptAdv + " " + pt.name + ")"
+      : "Advantages: " + totalAdv + "/" + totalAdvBudget;
+    const flawLabel = ptFlaw > 0
+      ? "Flaws: " + totalFlawDots + "/" + totalFlawReq + " min (" + baseFlaw + " base + " + ptFlaw + " " + pt.name + ")"
+      : "Flaws: " + totalFlawDots + "/" + totalFlawReq + " min";
+
+    const chips = [
+      ccChip(advLabel, advTone),
+      ccChip("Merits " + meritDots + " | BG " + bgAdvDots + " | Havens " + havenPosDots + " | LS " + lsDots, ""),
+      ccChip(flawLabel, flawTone),
+      ccChip("General Loresheets: " + genLsCount + "/2 max", genLsCount <= 2 ? "ok" : "err"),
+    ];
+    if (ptHavenFlawReq > 0) {
+      chips.push(ccChip(pt.name + " Haven Flaw: " + havenFlawDots + "/" + ptHavenFlawReq, havenFlawDots >= ptHavenFlawReq ? "ok" : "warn"));
+    }
+
+    if (clanKey === "Thin-Blooded") {
+      const tbOk = tbMeritCount >= 1 && tbMeritCount <= 3 && tbMeritCount === tbFlawCount;
+      chips.push(ccChip("Thin-Blood 1:1: " + tbMeritCount + " Merits / " + tbFlawCount + " Flaws", tbOk ? "ok" : "warn"));
+    }
+
+    const alerts = [];
+    if (ageKey === "Ancillae" && !hasArchaicFlaw) {
+      alerts.push(ccAlert("Ancillae characters must include at least 1 Archaic Flaw inside their 4 mandatory Flaw dots.", "warn"));
+    }
+    if (ptHavenFlawReq > 0 && havenFlawDots < ptHavenFlawReq) {
+      alerts.push(ccAlert(pt.name + " requires a 1-dot Haven Flaw: Creepy or Haunted.", "warn"));
+    }
+    if (genLsCount > 2) {
+      alerts.push(ccAlert("Hard CC cap: maximum 2 General Loresheets at Character Creation (Bloodline / Descendant Of does not count against this limit).", "err"));
+    }
+    if (tier3LsCount > 1) {
+      alerts.push(ccAlert("At most 1 Loresheet may be taken at Dot 3 at Character Creation.", "err"));
+    }
+    if (highTierLs) {
+      alerts.push(ccAlert("Loresheet Tier 4-5 dots exceed the soft CC cap of 3 and require special ST approval.", "warn"));
+    }
+    if (forbiddenCcLs.length) {
+      alerts.push(ccAlert(forbiddenCcLs.join(", ") + " cannot be taken at Character Creation.", "err"));
+    }
+    if (statusHigh) {
+      alerts.push(ccAlert("Montreal rule: maximum 1 dot of Sect Status at Character Creation.", "err"));
+    }
+    if (inf3Count === 1) {
+      alerts.push(ccAlert("Influence 3 at Character Creation is rare and heavily scrutinized by Staff.", "warn"));
+    } else if (inf3Count > 1) {
+      alerts.push(ccAlert("Multiple Influences at 3 dots are not allowed at Character Creation.", "err"));
+    }
+
+    const ruleItems = [
+      el("li", {
+        html: "<strong>Budgets:</strong> <strong>" + totalAdvBudget + " Advantage dots</strong>" +
+          (ptAdv > 0 ? " (" + baseAdv + " base + " + ptAdv + " from " + pt.name + ": " + pt.advLabel + ")" : "") +
+          ", and at least <strong>" + totalFlawReq + " Flaw dots</strong>" +
+          (ptFlaw > 0 ? " (" + baseFlaw + " base + " + ptFlaw + " from " + pt.name + ": " + pt.flawLabel + ")" : "") +
+          ".",
+      }),
+      el("li", { html: "<strong>Allies:</strong> Every Ally starts with 1 free Reliability dot (cost = Effectiveness + Reliability - 1)." }),
+    ];
+
+    host.appendChild(el("div", { class: "cc-head" }, [
+      el("span", { class: "cc-title", text: "Character Creation: Advantages, Flaws, Loresheets & Havens" }),
+      el("div", { class: "cc-chips" }, chips),
+    ]));
+    host.appendChild(el("ul", { class: "cc-rules-list" }, ruleItems));
+    if (alerts.length) {
+      host.appendChild(el("div", { class: "cc-alerts" }, alerts));
+    }
+  }
+
+  function renderCCPage3() {
+    const host = document.getElementById("cc-page3");
+    if (!host) return;
+    host.innerHTML = "";
+
+    const ageKey = canonAge(STATE.fields.age);
+    const clanKey = canonClan(STATE.fields.clan);
+    const pt = getActivePTInfo();
+    const inClan = CC_CLAN_DISCIPLINES[clanKey] || null;
+    const eligPTDiscs = getEligiblePTDiscs(pt, clanKey);
+
+    let totalDiscDots = 0;
+    let hasBS = false;
+    let hasOb = false;
+    let hasEligPTDisc = false;
+    const missingPowerBlocks = [];
+    const extraPowerBlocks = [];
+
+    for (let d = 1; d <= 12; d++) {
+      const name = String(STATE.fields["discipline_" + d] || "").trim();
+      const canonKey = findDiscKey(name) || name;
+      const lo = name.toLowerCase();
+      const dots = STATE.dots["discipline_" + d + "_dot"] || 0;
+      totalDiscDots += dots;
+      if (lo === "blood sorcery") hasBS = true;
+      if (lo === "oblivion") hasOb = true;
+      if (dots > 0 && eligPTDiscs.includes(canonKey)) hasEligPTDisc = true;
+
+      let filledPowers = 0;
+      for (let p = 1; p <= 5; p++) {
+        if (String(STATE.fields["discipline_" + d + "_power_" + p] || "").trim()) filledPowers++;
+      }
+      if (dots > filledPowers) {
+        missingPowerBlocks.push((name || "Slot " + d) + " (" + filledPowers + "/" + dots + " powers)");
+      } else if (filledPowers > dots) {
+        extraPowerBlocks.push((name || "Slot " + d) + " (" + filledPowers + " powers for " + dots + " " + (dots === 1 ? "dot" : "dots") + ")");
+      }
+    }
+
+    // Determine starting Discipline dot expectation (including Predator Type +1 dot!)
+    let hasTBAff = false;
+    let hasTBAlch = false;
+    for (let i = 1; i <= 7; i++) {
+      const mLo = String(STATE.fields["merit_" + i] || "").toLowerCase();
+      if (mLo.includes("discipline affinity")) hasTBAff = true;
+      if (mLo.includes("thin-blood alchemist")) hasTBAlch = true;
+    }
+
+    let discChipText = "Discipline Dots: " + totalDiscDots;
+    let discChipTone = "info";
+    if (ageKey === "Mortal" || clanKey === "Mortal") {
+      discChipText = "Discipline Dots: " + totalDiscDots + "/0";
+      discChipTone = totalDiscDots === 0 ? "ok" : "err";
+    } else if (clanKey === "Ghoul") {
+      discChipText = "Discipline Dots: " + totalDiscDots + "/1";
+      discChipTone = totalDiscDots === 1 ? "ok" : (totalDiscDots === 0 ? "warn" : "info");
+    } else if (clanKey === "Thin-Blooded") {
+      const tbBase = (hasTBAff ? 1 : 0) + (hasTBAlch ? 1 : 0);
+      const tbMax = tbBase + (hasTBAff && pt && eligPTDiscs.length ? 1 : 0);
+      discChipText = "Discipline Dots: " + totalDiscDots + (tbMax > 0 ? "/" + (tbBase === tbMax ? tbBase : tbBase + "-" + tbMax) : "");
+      discChipTone = (totalDiscDots >= tbBase && totalDiscDots <= tbMax) ? "ok" : (totalDiscDots < tbBase ? "warn" : "info");
+    } else if (ageKey === "Ancillae") {
+      const ptBonus = pt && eligPTDiscs.length ? 1 : 0;
+      const minD = 5 + ptBonus;
+      const maxD = 6 + ptBonus;
+      discChipText = "Discipline Dots: " + totalDiscDots + "/" + minD + "-" + maxD + (ptBonus ? " (incl. +1 " + pt.name + ")" : "");
+      discChipTone = (totalDiscDots >= minD && totalDiscDots <= maxD) ? "ok" : (totalDiscDots < minD ? "warn" : "info");
+    } else {
+      const ptBonus = pt && eligPTDiscs.length ? 1 : 0;
+      const targetD = 3 + ptBonus;
+      discChipText = "Discipline Dots: " + totalDiscDots + "/" + targetD + (ptBonus ? " (3 base + 1 " + pt.name + ")" : " (3 base)");
+      discChipTone = totalDiscDots === targetD ? "ok" : (totalDiscDots < targetD ? "warn" : "info");
+    }
+
+    let ritFilled = 0;
+    const rc = (DATA && DATA.rc_buckets) || { bs: [[]], ob: [[]] };
+    const bsL1 = new Set(rc.bs[0] || []);
+    const obL1 = new Set(rc.ob[0] || []);
+    let hasBSL1 = false;
+    let hasObL1 = false;
+    for (let s = 1; s <= 20; s++) {
+      const rVal = String(STATE.fields["ritual_" + s] || "").trim();
+      if (!rVal) continue;
+      ritFilled++;
+      const rLvl = String(STATE.fields["ritual_level_" + s] || "").trim();
+      const isTbaEntry = /\((Athanor|Calcinatio|Fixatio)\)$/.test(rVal);
+      if (bsL1.has(rVal)) hasBSL1 = true;
+      if (obL1.has(rVal)) hasObL1 = true;
+      if (!isTbaEntry && rLvl === "1" && !bsL1.has(rVal) && !obL1.has(rVal)) {
+        if (hasBS && !hasOb) hasBSL1 = true;
+        else if (hasOb && !hasBS) hasObL1 = true;
+      }
+    }
+
+    const chips = [ccChip(discChipText, discChipTone)];
+    if (inClan) {
+      chips.push(ccChip(clanKey + " In-Clan: " + inClan.join(", "), "ok"));
+    } else if (clanKey === "Caitiff") {
+      chips.push(ccChip("Caitiff: Any 2 Disciplines (no BS/Oblivion at CC for Fledgling/Neonate)", "info"));
+    } else if (clanKey === "Thin-Blooded") {
+      chips.push(ccChip("Thin-Blood: No base Disciplines (use Affinity / TBA Merit)", "info"));
+    } else if (clanKey === "Mortal" || clanKey === "Ghoul" || ageKey === "Mortal") {
+      chips.push(ccChip(clanKey === "Ghoul" ? "Ghoul: 1 Level 1 power from Domitor" : "Mortal: No Disciplines", "info"));
+    }
+    if (pt && eligPTDiscs.length && clanKey !== "Thin-Blooded") {
+      chips.push(ccChip(
+        pt.name + " (+1 " + eligPTDiscs.join("/") + "): " + (hasEligPTDisc ? "Included" : "Not added yet"),
+        hasEligPTDisc ? "ok" : "warn"
+      ));
+    }
+    if (ritFilled > 0) chips.push(ccChip("Rituals/Ceremonies/Formulae: " + ritFilled, ""));
+
+    const rules = [];
+    if (ageKey === "Ancillae" && clanKey !== "Thin-Blooded" && clanKey !== "Mortal" && clanKey !== "Ghoul") {
+      rules.push("Ancillae Starting Spread: Focused (3 In-Clan, 1 In-Clan, 1 Any) OR Strategic (2 In-Clan, 2 In-Clan, 1 In-Clan, 1 Any), PLUS 1 dot from Predator Type.");
+    } else if (clanKey === "Thin-Blooded") {
+      rules.push("Thin-Bloods start with 0 base Disciplines. Discipline Affinity grants 1 dot (+1 from Predator Type only if it matches a non-Blood Sorcery, non-Oblivion Affinity). Thin-Blood Alchemist grants 1 dot of Thin-Blood Alchemy (pick a distillation method and Level 1 formula).");
+    } else if (ageKey !== "Mortal" && clanKey !== "Mortal" && clanKey !== "Ghoul") {
+      rules.push("Fledgling / Neonate Starting Spread: 2 dots in one In-Clan Discipline + 1 dot in a second In-Clan Discipline + 1 dot from Predator Type (4 starting dots total).");
+    }
+    rules.push("Predator Types offering Blood Sorcery or Oblivion only grant that dot if the Discipline is already In-Clan.");
+
+    const alerts = [];
+    if (clanKey === "Caitiff" && (ageKey === "Fledgling" || ageKey === "Neonate" || !ageKey) && (hasBS || hasOb)) {
+      alerts.push(ccAlert("Caitiff Fledglings and Neonates cannot start with Blood Sorcery or Oblivion at Character Creation.", "err"));
+    }
+    if (extraPowerBlocks.length) {
+      alerts.push(ccAlert("Too many powers selected for your dot rating: " + extraPowerBlocks.join("; ") + ".", "err"));
+    }
+    if (missingPowerBlocks.length) {
+      alerts.push(ccAlert("Pick powers for your dots: " + missingPowerBlocks.join("; ") + ".", "warn"));
+    }
+
+    const ritualAlerts = [];
+    if (hasBS) {
+      const msg = hasBSL1
+        ? "Blood Sorcery: Free Level 1 Ritual included."
+        : "Blood Sorcery grants 1 free Level 1 Ritual. Add it in the Rituals section below.";
+      const tone = hasBSL1 ? "ok" : "warn";
+      alerts.push(ccAlert(msg, tone));
+      ritualAlerts.push(ccAlert(hasBSL1 ? "Free Level 1 Blood Sorcery Ritual included." : "Reminder: Blood Sorcery grants 1 free Level 1 Ritual.", tone));
+    }
+    if (hasOb) {
+      const msg = hasObL1
+        ? "Oblivion: Free Level 1 Ceremony included (verify prerequisite power)."
+        : "Oblivion grants 1 free Level 1 Ceremony. Add it in the Rituals section below (verify prerequisite power).";
+      const tone = hasObL1 ? "ok" : "warn";
+      alerts.push(ccAlert(msg, tone));
+      ritualAlerts.push(ccAlert(hasObL1 ? "Free Level 1 Oblivion Ceremony included (verify prerequisite power)." : "Reminder: Oblivion grants 1 free Level 1 Ceremony (verify prerequisite power).", tone));
+    }
+
+    host.appendChild(el("div", { class: "cc-head" }, [
+      el("span", { class: "cc-title", text: "Character Creation: Disciplines, Powers & Rituals" }),
+      el("div", { class: "cc-chips" }, chips),
+    ]));
+    host.appendChild(el("ul", { class: "cc-rules-list" }, rules.map((r) => el("li", { text: r }))));
+    if (alerts.length) {
+      host.appendChild(el("div", { class: "cc-alerts" }, alerts));
+    }
+
+    const ritHost = document.getElementById("cc-rituals");
+    if (ritHost) {
+      ritHost.innerHTML = "";
+      if (ritualAlerts.length) {
+        ritHost.classList.remove("hidden");
+        ritHost.appendChild(el("div", { class: "cc-alerts" }, ritualAlerts));
+      } else {
+        ritHost.classList.add("hidden");
+      }
+    }
+  }
+
+  function updateCCGuide() {
+    if (!ccGuideOn || !DATA || !STATE) return;
+    renderCCIdentity();
+    renderCCAttributes();
+    renderCCSkills();
+    renderCCTenets();
+    renderCCTrackers();
+    renderCCPage2();
+    renderCCPage3();
   }
 
   /* ---------- UI Mounting ---------- */
@@ -1441,6 +2579,9 @@
     inputEl.addEventListener("input", () => {
       STATE.fields[fieldKey] = inputEl.value;
       scheduleSave();
+      if (fieldKey.endsWith("_spec") || fieldKey.startsWith("touchstone_")) {
+        updateCCGuide();
+      }
     });
   }
 
@@ -1461,6 +2602,7 @@
       STATE.fields.age = ageSel.value;
       onAgeChanged(ageSel.value);
       scheduleSave();
+      updateCCGuide();
     });
 
     // Predator & Clan combos
@@ -1478,6 +2620,13 @@
       placeholder: "Select Clan...",
       items: simpleOptions(DATA.dropdowns.clan),
       onChange: (val, committed) => onClanChanged(val, committed),
+    });
+
+    createCombobox(document.getElementById("mount-generation"), {
+      id: "f-generation",
+      field: "generation",
+      placeholder: "Select Generation...",
+      items: simpleOptions(DATA.dropdowns.generation),
     });
 
     // Attributes
@@ -1586,9 +2735,10 @@
       STATE.checks.clan_alt_bane = altCheck.checked;
       updateClanBaneUI(canonClan(STATE.fields.clan), false);
       scheduleSave();
+      updateCCGuide();
     });
 
-    // Description (11 left fields + single multiline desc_notes on right)
+    // Description (11 left fields + Languages & Appearance on right)
     const descMount = document.getElementById("mount-description");
     descMount.innerHTML = "";
     const descLeft = el("div", { class: "desc-left" });
@@ -1600,15 +2750,33 @@
         leftInp,
       ]));
     });
-    const descRight = el("div", { class: "desc-right field" });
+    const descRight = el("div", { class: "desc-right" });
+    const langTa = el("textarea", {
+      class: "textarea-languages",
+      rows: "2",
+      "data-field": "desc_languages",
+      placeholder: "e.g. English, French",
+    });
+    bindTextInput(langTa, "desc_languages");
+    const langField = el("div", { class: "field" }, [
+      el("label", { text: "Languages" }),
+      langTa,
+      el("div", { class: "cc-box cc-box-compact cc-lang-hint", text: "Languages spoken are English + 1 of choice. Usually French as the game is set in Quebec, but it could be any language your character knows instead. Additional languages require Linguistics dots." }),
+    ]);
+
     const descTa = el("textarea", {
-      rows: "11",
+      class: "textarea-appearance",
+      rows: "8",
       "data-field": "desc_notes",
       placeholder: "Appearance, demeanor, distinguishing marks, clothing...",
     });
     bindTextInput(descTa, "desc_notes");
-    descRight.appendChild(el("label", { text: "Appearance & Details" }));
-    descRight.appendChild(descTa);
+    const appField = el("div", { class: "field desc-app-field" }, [
+      el("label", { text: "Appearance" }),
+      descTa,
+    ]);
+    descRight.appendChild(langField);
+    descRight.appendChild(appField);
     descMount.appendChild(descLeft);
     descMount.appendChild(descRight);
 
@@ -1626,13 +2794,17 @@
 
     // Contiguous Trackers & Blood Potency
     createBoxes(document.getElementById("mount-health"), "health", 3, { contiguous: true, onChange: updateHealthPill });
-    createBoxes(document.getElementById("mount-willpower"), "willpower", 3, { contiguous: true, onChange: updateWillpowerPill });
+    createBoxes(document.getElementById("mount-willpower"), "willpower", 3, {
+      contiguous: true,
+      onChange: () => { updateWillpowerPill(); updateCCGuide(); },
+    });
     createBoxes(document.getElementById("mount-humanity"), "humanity", 2, {
       contiguous: true,
       onChange: (arr) => {
         const count = arr.filter(Boolean).length;
         document.getElementById("pill-humanity").textContent = count;
         syncHumanityTenetsUI(count);
+        updateCCGuide();
       },
     });
     createBoxes(document.getElementById("mount-hunger"), "hunger", 1, {
@@ -1805,6 +2977,7 @@
         STATE.checks["haven_" + h + "_mobile"] = mobCheck.checked;
         updateMobileHavenUI(h, false);
         scheduleSave();
+        updateCCGuide();
       });
 
       const ratingHost = el("div");
@@ -1949,6 +3122,7 @@
           field: "ritual_" + slot,
           placeholder: "Ritual / Ceremony / Formula " + slot,
           items: initRitOpts,
+          emptyText: "Select Blood Sorcery, Oblivion, or Thin-Blood Alchemy to see the available resources",
           onChange: (val) => applyRitualUI(slot, val, false),
         });
         createCombobox(lHost, {
@@ -2231,6 +3405,35 @@
       b.addEventListener("click", () => switchPage(b.dataset.gotoPage));
     });
 
+    // CC Guide Toggle
+    const btnCC = document.getElementById("btn-cc-guide");
+    if (btnCC) {
+      btnCC.addEventListener("click", () => {
+        ccGuideOn = !ccGuideOn;
+        try { localStorage.setItem(CC_GUIDE_KEY, ccGuideOn ? "1" : "0"); } catch (_e) {}
+        applyCCGuideVisibility();
+        if (ccGuideOn) updateCCGuide();
+      });
+    }
+
+    function buildExportFilename(ext) {
+      const cleanPart = (raw, fallback) => {
+        const s = String(raw || "")
+          .replace(/[\\/:*?"<>|\u0000-\u001f]/g, "")
+          .replace(/\s+/g, " ")
+          .replace(/^\.+|\.+$/g, "")
+          .trim();
+        return s || fallback;
+      };
+      const charName = cleanPart(STATE.fields.name, "Character");
+      const playerName = cleanPart(STATE.fields.concept, "Player");
+      const now = new Date();
+      const dd = String(now.getDate()).padStart(2, "0");
+      const mm = String(now.getMonth() + 1).padStart(2, "0");
+      const yy = String(now.getFullYear()).slice(-2);
+      return charName + " - " + playerName + " - " + dd + "-" + mm + "-" + yy + " - MTRbN." + ext;
+    }
+
     // Export Editable PDF
     const doExportPdf = async () => {
       const btnTop = document.getElementById("btn-export-pdf");
@@ -2243,10 +3446,9 @@
         const pdfBytes = await window.MBNPdfBridge.exportSheetToPdf(STATE, DATA, false);
         const blob = new Blob([pdfBytes], { type: "application/pdf" });
         const url = URL.createObjectURL(blob);
-        const safeName = (STATE.fields.name || "Character").trim().replace(/[^a-zA-Z0-9_\-\s]/g, "").replace(/\s+/g, "_") || "Character";
         const a = el("a", {
           href: url,
-          download: "MBN_" + safeName + ".pdf",
+          download: buildExportFilename("pdf"),
         });
         document.body.appendChild(a);
         a.click();
@@ -2267,10 +3469,9 @@
 
     // Save JSON
     document.getElementById("btn-save-json").addEventListener("click", () => {
-      const safeName = (STATE.fields.name || "Character").trim().replace(/[^a-zA-Z0-9_\-\s]/g, "").replace(/\s+/g, "_") || "Character";
       const blob = new Blob([JSON.stringify(STATE, null, 2)], { type: "application/json" });
       const url = URL.createObjectURL(blob);
-      const a = el("a", { href: url, download: "MBN_" + safeName + ".json" });
+      const a = el("a", { href: url, download: buildExportFilename("json") });
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -2323,15 +3524,49 @@
       filePdf.value = "";
     });
 
-    // Reset
+    // Reset (custom confirmation modal so accidental clicks never wipe a sheet)
+    const resetModal = document.getElementById("reset-modal");
+    const resetCancel = document.getElementById("btn-reset-cancel");
+    const resetConfirm = document.getElementById("btn-reset-confirm");
+
+    const closeResetModal = () => {
+      if (resetModal) resetModal.classList.add("hidden");
+    };
+
     document.getElementById("btn-reset").addEventListener("click", () => {
-      if (!window.confirm("Reset the entire character sheet back to blank defaults?")) return;
-      STATE = makeEmptyState(DATA);
-      localStorage.removeItem(STORAGE_KEY);
-      localStorage.removeItem(LEGACY_STORAGE_KEY);
-      syncAllFromState();
-      showToast("Sheet reset to blank defaults.");
+      if (resetModal) {
+        resetModal.classList.remove("hidden");
+        if (resetCancel) resetCancel.focus();
+      } else if (window.confirm("Reset the entire character sheet back to blank defaults?")) {
+        STATE = makeEmptyState(DATA);
+        localStorage.removeItem(STORAGE_KEY);
+        localStorage.removeItem(LEGACY_STORAGE_KEY);
+        syncAllFromState();
+        showToast("Sheet reset to blank defaults.");
+      }
     });
+
+    if (resetCancel) resetCancel.addEventListener("click", closeResetModal);
+    if (resetModal) {
+      resetModal.addEventListener("click", (e) => {
+        if (e.target === resetModal) closeResetModal();
+      });
+    }
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && resetModal && !resetModal.classList.contains("hidden")) {
+        closeResetModal();
+      }
+    });
+    if (resetConfirm) {
+      resetConfirm.addEventListener("click", () => {
+        closeResetModal();
+        STATE = makeEmptyState(DATA);
+        localStorage.removeItem(STORAGE_KEY);
+        localStorage.removeItem(LEGACY_STORAGE_KEY);
+        syncAllFromState();
+        showToast("Sheet reset to blank defaults.");
+      });
+    }
   }
 
   /* ---------- Bootstrap ---------- */
@@ -2350,11 +3585,21 @@
         STATE = makeEmptyState(DATA);
       }
 
+      try {
+        const savedCC = localStorage.getItem(CC_GUIDE_KEY);
+        if (savedCC === "0") ccGuideOn = false;
+        const savedPreset = localStorage.getItem(CC_SKILL_PRESET_KEY);
+        if (savedPreset && (savedPreset === "auto" || CC_SKILL_PRESETS[savedPreset])) {
+          ccSkillPreset = savedPreset;
+        }
+      } catch (_e) {}
+
       mountPage1();
       mountPage2();
       mountPage3();
       mountPage4();
       wireToolbar();
+      applyCCGuideVisibility();
       syncAllFromState();
       banner.classList.add("hidden");
     } catch (err) {
