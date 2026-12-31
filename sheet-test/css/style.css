@@ -1074,6 +1074,35 @@ body.cc-guide-off .cc-box {
   color: var(--text-muted);
 }
 
+.field-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.bane-clan-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  background: rgba(216, 164, 84, 0.07);
+  border: 1px solid rgba(216, 164, 84, 0.3);
+}
+
+.bane-clan-row label {
+  font-family: "MBN Cormorant", Georgia, serif;
+  font-size: 0.82rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--gold);
+  white-space: nowrap;
+}
+
 input[type="text"],
 select,
 textarea {
@@ -1254,6 +1283,12 @@ textarea::placeholder {
   padding-right: 28px !important;
 }
 
+.combo-input.is-select-only {
+  cursor: pointer;
+  caret-color: transparent;
+  user-select: none;
+}
+
 .combo-btn {
   position: absolute;
   top: 1px;
@@ -1339,6 +1374,25 @@ textarea::placeholder {
 .combo-opt.is-header:hover {
   background: transparent;
   color: var(--gold);
+}
+
+.combo-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.combo-cat {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-size: 0.65rem;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(152, 148, 171, 0.12);
+  color: var(--text-muted);
+  border: 1px solid rgba(152, 148, 171, 0.28);
+  flex-shrink: 0;
 }
 
 .combo-tag {
