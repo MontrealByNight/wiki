@@ -72,7 +72,8 @@
         </button>
 
         <div class="btn-group util-bar">
-          <button type="button" class="btn btn-util btn-util-share" id="btn-share-link" title="Copy a shareable link to this character sheet (opening a link will not overwrite someone else's sheets)">Share Link</button>
+          <button type="button" class="btn btn-util btn-util-share" id="btn-share-link" title="Share this character sheet with a Discord post preview or direct link">Share Link</button>
+          <button type="button" class="btn btn-util btn-util-inconnu" id="btn-export-inconnu" title="Export an Inconnu-compatible JSON file for Discord (/character import source:Progeny)">Export Inconnu</button>
           <span class="util-sep" aria-hidden="true"></span>
           <button type="button" class="btn btn-util" id="btn-import-pdf" title="Import values from a previously exported editable MBN PDF">Import PDF</button>
           <span class="util-sep" aria-hidden="true"></span>
@@ -583,6 +584,23 @@
         <button type="button" class="btn btn-ghost btn-sm" id="btn-share-close">Close</button>
         <button type="button" class="btn btn-secondary btn-sm" id="btn-share-copy-again">Copy Raw Link</button>
         <button type="button" class="btn btn-primary btn-sm" id="btn-share-copy-discord">Copy for Discord</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Export for Inconnu Discord Bot Modal -->
+  <div class="modal-backdrop hidden" id="inconnu-modal" role="dialog" aria-modal="true" aria-labelledby="inconnu-modal-title">
+    <div class="modal-card modal-card-wide">
+      <h3 class="modal-title" id="inconnu-modal-title">Export for Inconnu (Discord)</h3>
+      <p class="modal-body" id="inconnu-modal-body">Upload the downloaded JSON file in Discord using <code>/character import</code> with <strong>source: Progeny</strong>.</p>
+
+      <div class="inconnu-summary" id="inconnu-summary"></div>
+      <div class="inconnu-notes hidden" id="inconnu-notes"></div>
+
+      <div class="modal-actions modal-actions-wrap">
+        <button type="button" class="btn btn-ghost btn-sm" id="btn-inconnu-close">Close</button>
+        <button type="button" class="btn btn-secondary btn-sm" id="btn-inconnu-copy">Copy JSON</button>
+        <button type="button" class="btn btn-primary btn-sm" id="btn-inconnu-download">Download Inconnu JSON</button>
       </div>
     </div>
   </div>

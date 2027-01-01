@@ -407,6 +407,460 @@
     return lines.join("\n");
   }
 
+  /* ---------- Inconnu Bot JSON Exporter (CreationBody / Progeny schema) ---------- */
+  const INCONNU_RESERVED_KEYS = new Set([
+    "willpower", "hunger", "humanity", "surge", "potency", "bane",
+    "current_hunger", "powerbonus", "power_bonus",
+  ]);
+  const INCONNU_DIGIT_WORDS = {
+    "0": "Zero", "1": "One", "2": "Two", "3": "Three", "4": "Four",
+    "5": "Five", "6": "Six", "7": "Seven", "8": "Eight", "9": "Nine",
+  };
+  const INCONNU_NUM_SPECIAL = {
+    "10": "Ten", "11": "Eleven", "12": "Twelve", "13": "Thirteen",
+    "14": "Fourteen", "15": "Fifteen", "16": "Sixteen", "20": "Twenty",
+    "24": "Twenty Four", "1444": "Fourteen Forty Four",
+    "1528": "Fifteen Twenty Eight", "1999": "Nineteen Ninety Nine",
+  };
+  const INCONNU_ORDINAL_WORDS = [
+    "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten",
+  ];
+  const INCONNU_BG_QUALIFY_BASES = new Set([
+    "contacts", "contact", "influence", "influences", "allies", "ally",
+    "enemies", "enemy", "adversary", "status", "mawla", "retainers", "retainer",
+    "fame", "infamy",
+  ]);
+
+  function inconnuNameKey(name) {
+    return String(name || "").toLowerCase().replace(/\s+/g, "");
+  }
+
+  function inconnuReadsAsHunger(word) {
+    const w = String(word || "").toLowerCase();
+    if (!w) return false;
+    return w === "current_hunger" || "hunger".startsWith(w);
+  }
+
+  function inconnuStripDiacritics(s) {
+    return String(s || "")
+      .replace(/[\u2018\u2019\u2032`]/g, "'")
+      .normalize("NFKD")
+      .replace(/[\u0300-\u036f]/g, "");
+  }
+
+  function sanitizeInconnuCharName(raw) {
+    let s = String(raw || "")
+      .replace(/[\u2018\u2019\u2032`]/g, "'")
+      .replace(/[\u2013\u2014]/g, "-");
+    // Inconnu allows Unicode letters, numbers, underscore, space, apostrophe, hyphen (max 30 chars)
+    s = s.replace(/[^\p{L}\p{N}_ '\-]+/gu, " ").replace(/\s+/g, " ").trim();
+    if (s.length > 30) {
+      const parts = s.split(" ");
+      const kept = [];
+      for (const p of parts) {
+        const cand = kept.length ? kept.join(" ") + " " + p : p;
+        if (cand.length <= 30) kept.push(p);
+        else break;
+      }
+      s = kept.length ? kept.join(" ") : s.slice(0, 30).trim();
+    }
+    return s;
+  }
+
+  function sanitizeInconnuTrait(raw, maxLen) {
+    const limit = maxLen || 40;
+    let s = String(raw || "").trim();
+    // Strip inline [...] amalgam/clan tags and trailing - * markers
+    s = s.replace(/\s*\[[^\]]+\]\s*$/, "").replace(/\s*-\s*\*+$/, "").replace(/\s*\*+$/, "");
+    s = inconnuStripDiacritics(s);
+    // Replace digits with ASCII words so "1444 Chamber" / "Level 1" stay readable and valid
+    s = s.replace(/\d+/g, (tok) => {
+      if (INCONNU_NUM_SPECIAL[tok]) return " " + INCONNU_NUM_SPECIAL[tok] + " ";
+      return " " + tok.split("").map((c) => INCONNU_DIGIT_WORDS[c] || "").join(" ") + " ";
+    });
+    // Keep only ASCII letters, underscore, apostrophe, and spaces
+    s = s.replace(/[^A-Za-z_' ]+/g, " ");
+    const words = s.split(/\s+/).filter((w) => /[A-Za-z_]/.test(w));
+    if (!words.length) return "";
+
+    // Join any word after index 0 that Inconnu's roll parser reads as Hunger (e.g. "Cold_Dead_Hunger")
+    const out = [words[0]];
+    for (let i = 1; i < words.length; i++) {
+      const w = words[i];
+      if (inconnuReadsAsHunger(w)) {
+        out[out.length - 1] = out[out.length - 1] + "_" + w;
+      } else {
+        out.push(w);
+      }
+    }
+
+    // Trim cleanly at word boundary to <= maxLen
+    let res = out.join(" ");
+    if (res.length > limit) {
+      const kept = [];
+      for (const w of out) {
+        const cand = kept.length ? kept.join(" ") + " " + w : w;
+        if (cand.length <= limit) kept.push(w);
+        else break;
+      }
+      res = kept.length ? kept.join(" ") : out[0].slice(0, limit);
+    }
+    res = res.trim();
+    // Re-check final word integrity (ensure every word matches '*[A-Za-z_][A-Za-z_']*)
+    const finalWords = res.split(/\s+/).filter((w) => /^'*[A-Za-z_][A-Za-z_']*$/.test(w));
+    return finalWords.join(" ").slice(0, limit).trim();
+  }
+
+  function extractShortBgQualifier(notes) {
+    const lines = String(notes || "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    if (!lines.length) return "";
+    // Take first concise phrase before separator punctuation
+    const firstChunk = lines[0].split(/[:;|.\-\(\)\/,]/)[0].trim() || lines[0];
+    const clean = sanitizeInconnuTrait(firstChunk, 24);
+    if (!clean) return "";
+    return clean.split(/\s+/).slice(0, 3).join(" ");
+  }
+
+  function makeUniqueInconnuName(candidate, usedKeys, fallbackBase) {
+    let base = sanitizeInconnuTrait(candidate, 40) || sanitizeInconnuTrait(fallbackBase || "Trait", 40) || "Trait";
+    if (INCONNU_RESERVED_KEYS.has(inconnuNameKey(base))) {
+      base = sanitizeInconnuTrait(base + " Trait", 40);
+    }
+    if (!usedKeys.has(inconnuNameKey(base)) && !INCONNU_RESERVED_KEYS.has(inconnuNameKey(base))) {
+      usedKeys.add(inconnuNameKey(base));
+      return base;
+    }
+    for (const ord of INCONNU_ORDINAL_WORDS) {
+      const trimmedBase = sanitizeInconnuTrait(base, 40 - ord.length - 1);
+      const cand = sanitizeInconnuTrait(trimmedBase + " " + ord, 40);
+      const k = inconnuNameKey(cand);
+      if (cand && !usedKeys.has(k) && !INCONNU_RESERVED_KEYS.has(k)) {
+        usedKeys.add(k);
+        return cand;
+      }
+    }
+    return "";
+  }
+
+  function deduplicateSubtraits(rawList) {
+    const seen = new Set();
+    const out = [];
+    for (const raw of rawList || []) {
+      const clean = sanitizeInconnuTrait(raw, 40);
+      if (!clean) continue;
+      const k = inconnuNameKey(clean);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      out.push(clean);
+    }
+    return out;
+  }
+
+  function buildInconnuExport(st) {
+    const f = (st && st.fields) || {};
+    const dots = (st && st.dots) || {};
+    const boxes = (st && st.boxes) || {};
+    const notes = [];
+    const errors = [];
+
+    // 1. Name (1-30 chars)
+    const rawName = String(f.name || "").trim();
+    const charName = sanitizeInconnuCharName(rawName);
+    if (!charName) {
+      errors.push("Enter a Character Name on Page 1 before exporting to Inconnu.");
+    } else if (charName !== rawName) {
+      notes.push("Character name adjusted for Inconnu: \"" + charName + "\".");
+    }
+
+    // 2. Splat
+    const clanKey = canonClan(f.clan);
+    const ageKey = canonAge(f.age);
+    let splat = "vampire";
+    if (clanKey === "Ghoul") splat = "ghoul";
+    else if (clanKey === "Mortal" || (ageKey === "Mortal" && clanKey !== "Ghoul")) splat = "mortal";
+    else if (clanKey === "Thin-Blooded") splat = "thin-blood";
+
+    // 3. Trackers & Blood Potency
+    const rawHealth = (boxes.health || []).filter(Boolean).length;
+    const health = Math.max(3, Math.min(25, rawHealth || 4));
+    const rawWp = (boxes.willpower || []).filter(Boolean).length;
+    const willpower = Math.max(2, Math.min(25, rawWp || 2));
+    const rawHum = (boxes.humanity || []).filter(Boolean).length;
+    const humanity = Math.max(0, Math.min(10, rawHum));
+
+    let bp = Math.max(0, Math.min(10, Number(dots.blood_potency) || 0));
+    if ((splat === "mortal" || splat === "ghoul") && bp !== 0) {
+      notes.push("Blood Potency set to 0 (required by Inconnu for " + splat + "s).");
+      bp = 0;
+    } else if (splat === "thin-blood" && bp > 2) {
+      notes.push("Blood Potency clamped to 2 (Inconnu Thin-Blood maximum).");
+      bp = 2;
+    }
+
+    // 4. Convictions (max 3, <= 200 chars each)
+    const rawConv = [];
+    for (let i = 1; i <= 6; i++) {
+      const c = String(f["touchstone_" + i] || "").replace(/\s+/g, " ").trim();
+      if (c) rawConv.push(c);
+    }
+    if (rawConv.length > 3) {
+      notes.push("Inconnu supports up to 3 Convictions; exported the first 3 of " + rawConv.length + ".");
+    }
+    const convictions = rawConv.slice(0, 3).map((c) => (c.length > 200 ? c.slice(0, 197).trimEnd() + "..." : c));
+
+    // 5. Description (<= 1024 chars) & Biography (<= 1024 chars)
+    const descParts = [];
+    const metaDesc = [];
+    if (clanKey) metaDesc.push("Clan: " + clanKey);
+    if (ageKey) metaDesc.push("Age: " + ageKey);
+    const sectName = extractSectName(f.tenet_4_sect);
+    if (sectName) metaDesc.push("Sect: " + sectName);
+    const ptName = canonPredator(f.predator);
+    if (ptName) metaDesc.push("Predator: " + ptName);
+    if (metaDesc.length) descParts.push(metaDesc.join(" | "));
+    const langs = String(f.desc_languages || "").trim();
+    if (langs) descParts.push("Languages: " + langs);
+    const appText = String(f.desc_notes || "").trim();
+    if (appText) descParts.push(appText);
+    let description = descParts.join("\n").trim();
+    if (description.length > 1024) {
+      description = description.slice(0, 1021).trimEnd() + "...";
+      notes.push("Description truncated to Inconnu's 1024-character limit.");
+    }
+
+    let biography = String(f.history || "").trim();
+    if (biography.length > 1024) {
+      biography = biography.slice(0, 1021).trimEnd() + "...";
+      notes.push("History/Biography truncated to Inconnu's 1024-character limit.");
+    }
+
+    // 6. Core Traits (9 Attributes + 27 Skills with Specialties)
+    const traits = [];
+    const usedKeys = new Set();
+    let specCount = 0;
+
+    for (const cat of ["PHYSICAL", "SOCIAL", "MENTAL"]) {
+      for (const attr of DATA.config.attributes[cat]) {
+        const rating = Math.max(1, Math.min(5, Number(dots["attr_" + attr.toLowerCase()]) || 1));
+        traits.push({ name: attr, rating, type: "attribute", subtraits: [] });
+        usedKeys.add(inconnuNameKey(attr));
+      }
+    }
+
+    for (const cat of ["PHYSICAL", "SOCIAL", "MENTAL"]) {
+      for (const skill of DATA.config.skills[cat]) {
+        const slug = "skill_" + skill.toLowerCase().replace(/\s+/g, "_");
+        const rating = Math.max(0, Math.min(5, Number(dots[slug]) || 0));
+        const rawSpec = String(f[slug + "_spec"] || "").trim();
+        const rawList = rawSpec ? rawSpec.split(/[,;\/]+/).map((s) => s.trim()).filter(Boolean) : [];
+        const subtraits = deduplicateSubtraits(rawList);
+        specCount += subtraits.length;
+        traits.push({ name: skill, rating, type: "skill", subtraits });
+        usedKeys.add(inconnuNameKey(skill));
+      }
+    }
+
+    // 7. Disciplines & Powers (type: "discipline", powers in subtraits)
+    let discCount = 0;
+    let powerCount = 0;
+    for (let d = 1; d <= 12; d++) {
+      const rawDisc = String(f["discipline_" + d] || "").trim();
+      const rating = Math.max(0, Math.min(5, Number(dots["discipline_" + d + "_dot"]) || 0));
+      if (!rawDisc && rating === 0) continue;
+      if (!rawDisc) continue;
+      const dName = makeUniqueInconnuName(rawDisc, usedKeys, "Discipline");
+      if (!dName) continue;
+      const pwrs = [];
+      for (let p = 1; p <= 5; p++) {
+        const pv = String(f["discipline_" + d + "_power_" + p] || "").trim();
+        if (pv) pwrs.push(pv);
+      }
+      const subtraits = deduplicateSubtraits(pwrs);
+      traits.push({ name: dName, rating, type: "discipline", subtraits });
+      discCount++;
+      powerCount += subtraits.length;
+    }
+
+    // 8. Custom Traits: Merits, Flaws, Backgrounds, Havens, Loresheets, Rituals
+    const customSummary = [];
+
+    // 8a. Merits & Flaws (Beautiful = 1, Stunning = 2 per MBN Inconnu rules)
+    for (const [prefix, catCode, maxSlots] of [["merit_", "m", 7], ["flaw_", "f", 7]]) {
+      for (let i = 1; i <= maxSlots; i++) {
+        const rawVal = String(f[prefix + i] || "").trim();
+        const rawDots = Math.max(0, Math.min(5, Number(dots[prefix + i + "_dot"]) || 0));
+        if (!rawVal) continue;
+        // Strip legacy "Category, " prefix if present
+        const stripped = splitTraitCategory(rawVal).bare || rawVal;
+        const resolved = resolveTraitKey(catCode, rawVal);
+        const checkLo = (resolved || stripped).toLowerCase();
+        let rating = rawDots;
+        if (catCode === "m" && (checkLo === "looks, beautiful" || checkLo === "beautiful" || stripped.toLowerCase().startsWith("beautiful"))) {
+          if (rating !== 1) {
+            rating = 1;
+            notes.push("Beautiful exported at rating 1 (V5 dice modifier, per MBN Inconnu rules).");
+          }
+        } else if (catCode === "m" && (checkLo === "looks, stunning" || checkLo === "stunning" || stripped.toLowerCase().startsWith("stunning"))) {
+          if (rating !== 2) {
+            rating = 2;
+            notes.push("Stunning exported at rating 2 (V5 dice modifier, per MBN Inconnu rules).");
+          }
+        }
+        const tName = makeUniqueInconnuName(stripped, usedKeys, catCode === "m" ? "Merit" : "Flaw");
+        if (!tName) continue;
+        traits.push({ name: tName, rating, type: "custom", subtraits: [] });
+        customSummary.push(tName + " (" + rating + ")");
+      }
+    }
+
+    // 8b. Backgrounds (smart naming for Contacts/Influence/etc. using notes line 1)
+    const bgRows = [];
+    const baseBgCounts = {};
+    for (let b = 1; b <= 10; b++) {
+      const rawBg = String(f["background_" + b] || "").trim();
+      const rawDots = Math.max(0, Math.min(5, Number(dots["background_" + b + "_dot"]) || 0));
+      const bgNotes = String(f["background_" + b + "_notes"] || "").trim();
+      if (!rawBg) continue;
+      const baseClean = sanitizeInconnuTrait(rawBg, 40);
+      const bk = inconnuNameKey(baseClean);
+      baseBgCounts[bk] = (baseBgCounts[bk] || 0) + 1;
+      bgRows.push({ rawBg, baseClean, bk, rating: rawDots, notes: bgNotes });
+    }
+    for (const row of bgRows) {
+      let desired = row.baseClean;
+      const isSingleWordBase = desired.split(/\s+/).length === 1;
+      const wantsQual = (isSingleWordBase && INCONNU_BG_QUALIFY_BASES.has(row.bk)) || (baseBgCounts[row.bk] > 1);
+      if (wantsQual && row.notes) {
+        const qual = extractShortBgQualifier(row.notes);
+        if (qual && !desired.toLowerCase().includes(qual.toLowerCase())) {
+          desired = desired + " " + qual;
+        }
+      }
+      const tName = makeUniqueInconnuName(desired, usedKeys, "Background");
+      if (!tName) continue;
+      traits.push({ name: tName, rating: row.rating, type: "custom", subtraits: [] });
+      customSummary.push(tName + " (" + row.rating + ")");
+    }
+
+    // 8c. Havens (rating + individual Haven Merits & Haven Flaws)
+    const activeHavens = [];
+    for (let h = 1; h <= 2; h++) {
+      const hr = Math.max(0, Math.min(3, Number(dots["haven_" + h + "_rating_dot"]) || 0));
+      const hName = String(f["haven_" + h + "_name"] || "").trim();
+      if (hr > 0 || hName) activeHavens.push({ h, hr, hName });
+    }
+    for (const hv of activeHavens) {
+      let desired = "Haven";
+      if (activeHavens.length > 1 && hv.hName) {
+        desired = "Haven " + hv.hName;
+      }
+      const tName = makeUniqueInconnuName(desired, usedKeys, "Haven");
+      if (tName) {
+        traits.push({ name: tName, rating: hv.hr, type: "custom", subtraits: [] });
+        customSummary.push(tName + " (" + hv.hr + ")");
+      }
+    }
+    for (let h = 1; h <= 2; h++) {
+      for (let i = 1; i <= 4; i++) {
+        const hm = String(f["haven_" + h + "_merit_" + i] || "").trim();
+        const hd = Math.max(0, Math.min(3, Number(dots["haven_" + h + "_merit_" + i + "_dot"]) || 0));
+        if (!hm) continue;
+        const tName = makeUniqueInconnuName(hm, usedKeys, "Haven Merit");
+        if (!tName) continue;
+        traits.push({ name: tName, rating: hd, type: "custom", subtraits: [] });
+        customSummary.push(tName + " (" + hd + ")");
+      }
+      for (let j = 1; j <= 3; j++) {
+        const hf = String(f["haven_" + h + "_flaw_" + j] || "").trim();
+        const hd = Math.max(0, Math.min(3, Number(dots["haven_" + h + "_flaw_" + j + "_dot"]) || 0));
+        if (!hf) continue;
+        const tName = makeUniqueInconnuName(hf, usedKeys, "Haven Flaw");
+        if (!tName) continue;
+        traits.push({ name: tName, rating: hd, type: "custom", subtraits: [] });
+        customSummary.push(tName + " (" + hd + ")");
+      }
+    }
+
+    // 8d. Loresheets as custom traits with selected powers as subtraits ("specs")
+    for (let b = 1; b <= 4; b++) {
+      const lsName = String(f["loresheet_" + b + "_name"] || "").trim();
+      if (!lsName) continue;
+      let maxTier = 0;
+      const selectedPowers = [];
+      for (let r = 1; r <= 5; r++) {
+        const entryKey = "loresheet_" + b + "_entry_" + r;
+        const d = Math.max(0, Math.min(5, Number(dots[entryKey + "_dot"]) || 0));
+        const pName = String(f[entryKey] || "").trim();
+        if (d > 0) {
+          if (d > maxTier) maxTier = d;
+          if (pName) selectedPowers.push(pName);
+        }
+      }
+      if (maxTier === 0 && !selectedPowers.length) continue;
+      const tName = makeUniqueInconnuName(lsName, usedKeys, "Loresheet");
+      if (!tName) continue;
+      const subtraits = deduplicateSubtraits(selectedPowers);
+      traits.push({ name: tName, rating: maxTier, type: "custom", subtraits });
+      customSummary.push(tName + " (" + maxTier + (subtraits.length ? ": " + subtraits.join(", ") : "") + ")");
+    }
+
+    // 8e. Rituals / Ceremonies / Formulae (grouped cleanly as custom traits with entries as subtraits)
+    const obSet = new Set(((DATA.rc_buckets && DATA.rc_buckets.ob) || []).flat().map((x) => String(x).toLowerCase()));
+    const bsRits = [];
+    const obCers = [];
+    const tbaForms = [];
+    for (let s = 1; s <= 20; s++) {
+      const rv = String(f["ritual_" + s] || "").trim();
+      if (!rv) continue;
+      if (/\((Athanor|Calcinatio|Fixatio)\)$/.test(rv)) {
+        tbaForms.push(rv);
+      } else if (obSet.has(rv.toLowerCase())) {
+        obCers.push(rv);
+      } else {
+        bsRits.push(rv);
+      }
+    }
+    for (const [label, list] of [
+      ["Blood Sorcery Rituals", bsRits],
+      ["Oblivion Ceremonies", obCers],
+      ["Thin Blood Formulae", tbaForms],
+    ]) {
+      if (!list.length) continue;
+      const tName = makeUniqueInconnuName(label, usedKeys, label);
+      const subtraits = deduplicateSubtraits(list);
+      if (tName && subtraits.length) {
+        traits.push({ name: tName, rating: 0, type: "custom", subtraits });
+        customSummary.push(tName + " (" + subtraits.length + ")");
+      }
+    }
+
+    const payload = {
+      name: charName || "Character",
+      splat,
+      health,
+      willpower,
+      humanity,
+      blood_potency: bp,
+      convictions,
+      biography,
+      description,
+      traits,
+    };
+
+    return {
+      payload,
+      stats: {
+        specCount,
+        discCount,
+        powerCount,
+        customCount: customSummary.length,
+        customSummary,
+      },
+      notes,
+      errors,
+    };
+  }
+
   function updateSharedBannerTitle() {
     const titleEl = document.getElementById("shared-banner-title");
     const metaEl = document.getElementById("shared-banner-meta");
@@ -5262,6 +5716,101 @@
       });
     }
 
+    // Export for Inconnu Discord Bot Modal
+    const inconnuModal = document.getElementById("inconnu-modal");
+    const inconnuSummaryEl = document.getElementById("inconnu-summary");
+    const inconnuNotesEl = document.getElementById("inconnu-notes");
+    const inconnuClose = document.getElementById("btn-inconnu-close");
+    const inconnuCopy = document.getElementById("btn-inconnu-copy");
+    const inconnuDownload = document.getElementById("btn-inconnu-download");
+    let lastInconnuExport = null;
+
+    const closeInconnuModal = () => {
+      if (inconnuModal) inconnuModal.classList.add("hidden");
+    };
+
+    const btnExportInconnu = document.getElementById("btn-export-inconnu");
+    if (btnExportInconnu) {
+      btnExportInconnu.addEventListener("click", () => {
+        const res = buildInconnuExport(STATE);
+        lastInconnuExport = res;
+        if (inconnuSummaryEl) {
+          inconnuSummaryEl.innerHTML = "";
+          const p = res.payload;
+          inconnuSummaryEl.appendChild(el("div", { class: "inconnu-head" }, [
+            el("span", { class: "inconnu-char-name", text: res.errors.length ? "(Character Name Required)" : p.name }),
+            el("span", { class: "inconnu-splat-badge", text: p.splat }),
+          ]));
+          const row = el("div", { class: "inconnu-stats-row" }, [
+            el("span", { class: "inconnu-stat-pill", html: "Health <strong>" + p.health + "</strong>" }),
+            el("span", { class: "inconnu-stat-pill", html: "Willpower <strong>" + p.willpower + "</strong>" }),
+            el("span", { class: "inconnu-stat-pill", html: "Humanity <strong>" + p.humanity + "</strong>" }),
+            el("span", { class: "inconnu-stat-pill", html: "BP <strong>" + p.blood_potency + "</strong>" }),
+            el("span", { class: "inconnu-stat-pill", html: "Specs <strong>" + res.stats.specCount + "</strong>" }),
+            el("span", { class: "inconnu-stat-pill", html: "Disciplines <strong>" + res.stats.discCount + "</strong> (" + res.stats.powerCount + " powers)" }),
+            el("span", { class: "inconnu-stat-pill", html: "Custom Traits <strong>" + res.stats.customCount + "</strong>" }),
+          ]);
+          inconnuSummaryEl.appendChild(row);
+          if (res.stats.customSummary.length) {
+            inconnuSummaryEl.appendChild(el("div", {
+              class: "inconnu-custom-preview",
+              html: "<strong>Custom traits included:</strong> " + res.stats.customSummary.join(" | "),
+            }));
+          }
+        }
+        if (inconnuNotesEl) {
+          inconnuNotesEl.innerHTML = "";
+          const allMsgs = res.errors.length ? res.errors.concat(res.notes) : res.notes;
+          if (allMsgs.length) {
+            inconnuNotesEl.classList.remove("hidden");
+            inconnuNotesEl.classList.toggle("is-err", res.errors.length > 0);
+            inconnuNotesEl.appendChild(el("strong", { text: res.errors.length ? "Fix before importing into Inconnu:" : "Auto-adjusted for Inconnu:" }));
+            inconnuNotesEl.appendChild(el("ul", {}, allMsgs.map((m) => el("li", { text: m }))));
+          } else {
+            inconnuNotesEl.classList.add("hidden");
+            inconnuNotesEl.classList.remove("is-err");
+          }
+        }
+        if (inconnuDownload) inconnuDownload.disabled = res.errors.length > 0;
+        if (inconnuCopy) inconnuCopy.disabled = res.errors.length > 0;
+        if (inconnuModal) {
+          inconnuModal.classList.remove("hidden");
+          if (res.errors.length === 0 && inconnuDownload) inconnuDownload.focus();
+          else if (inconnuClose) inconnuClose.focus();
+        }
+      });
+    }
+    if (inconnuClose) inconnuClose.addEventListener("click", closeInconnuModal);
+    if (inconnuModal) {
+      inconnuModal.addEventListener("click", (e) => {
+        if (e.target === inconnuModal) closeInconnuModal();
+      });
+    }
+    if (inconnuCopy) {
+      inconnuCopy.addEventListener("click", async () => {
+        if (!lastInconnuExport || lastInconnuExport.errors.length) return;
+        const ok = await copyTextToClipboard(JSON.stringify(lastInconnuExport.payload, null, 2));
+        showToast(ok ? "Inconnu JSON copied to clipboard." : "Could not copy JSON.", ok ? "success" : "error");
+        if (ok) closeInconnuModal();
+      });
+    }
+    if (inconnuDownload) {
+      inconnuDownload.addEventListener("click", () => {
+        if (!lastInconnuExport || lastInconnuExport.errors.length) return;
+        const jsonStr = JSON.stringify(lastInconnuExport.payload, null, 2);
+        const safeName = lastInconnuExport.payload.name.replace(/[\\/:*?"<>|]/g, "").trim() || "Character";
+        const blob = new Blob([jsonStr], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const a = el("a", { href: url, download: safeName + " - Inconnu.json" });
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 4000);
+        showToast("Downloaded Inconnu JSON! Upload in Discord with /character import (Progeny).", "success");
+        closeInconnuModal();
+      });
+    }
+
     // Backup All Tabs (single restore JSON containing every tab + IndexedDB portraits/maps)
     const btnBackupWs = document.getElementById("btn-backup-workspace");
     if (btnBackupWs) {
@@ -5542,6 +6091,7 @@
       if (closeTabModal && !closeTabModal.classList.contains("hidden")) dismissCloseTabModal();
       if (restoreModal && !restoreModal.classList.contains("hidden")) closeRestoreModal();
       if (shareModal && !shareModal.classList.contains("hidden")) closeShareModal();
+      if (inconnuModal && !inconnuModal.classList.contains("hidden")) closeInconnuModal();
     });
 
     // Flush any pending save before closing browser tab
